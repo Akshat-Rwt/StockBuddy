@@ -12,14 +12,16 @@ from markdown_it import MarkdownIt
 
 import rag
 import tools
-from agent import MAX_HISTORY, MODEL, run_agent
+from agent import MAX_HISTORY, MODEL, run_agent, summarise
 
 ONLINE = bool(os.getenv("RENDER"))  # Render, the web host, sets this by itself
 
-# All visitors share one free OpenRouter key: about 50 LLM calls a day, and one
-# question needs about five.
-VISITOR_LIMIT = 3  # Questions per visitor per day (online only)
-DAILY_LIMIT = 10   # Questions per day from everyone together (online only)
+# All visitors share one free OpenRouter key, which allows about 50 LLM calls a day.
+# These limits count LLM calls, and apply only online.
+QUESTION_CALLS = 5   # About how many calls a question needs
+SUMMARY_CALLS = 1
+VISITOR_LIMIT = 16   # Calls per visitor per day: 3 questions and a summary
+DAILY_LIMIT = 50     # Calls per day from everyone together
 
 WATCHLIST = {
     "RELIANCE.NS": "Reliance", "TCS.NS": "TCS", "INFY.NS": "Infosys",
@@ -41,7 +43,7 @@ app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
 # not trust text from an LLM to be safe inside a web page.
 markdown = MarkdownIt("commonmark", {"html": False}).enable("table").disable("image")
 
-used = Counter()  # Questions asked today. Forgotten when the server restarts.
+used = Counter()  # LLM calls made today. Forgotten when the server restarts.
 used_lock = threading.Lock()
 
 
@@ -51,7 +53,7 @@ def shared_values():
     return {"model": MODEL, "team": TEAM,
             "periods": {"1mo": "1M", "3mo": "3M", "6mo": "6M", "1y": "1Y"},
             "vectors": rag.chromadb is not None, "online": ONLINE,
-            "visitor_limit": VISITOR_LIMIT}
+            "questions_a_day": VISITOR_LIMIT // QUESTION_CALLS}
 
 
 # ---------- Pages ----------
@@ -61,9 +63,14 @@ def dashboard():
     return render_template("dashboard.html", watchlist=WATCHLIST)
 
 
-@app.get("/report")
-def report_page():
-    return render_template("report.html")
+@app.get("/ask")
+def ask_page():
+    return render_template("ask.html")
+
+
+@app.get("/reports")
+def reports_page():
+    return render_template("reports.html")
 
 
 @app.get("/about")
@@ -93,6 +100,15 @@ def company():
     return jsonify(tools.get_company_information(request.args.get("ticker", "")))
 
 
+@app.get("/api/search")
+def search():
+    words = request.args.get("q", "").strip()[:60]
+    try:
+        return jsonify(tools.find_companies(words) if len(words) > 1 else {})
+    except Exception:
+        return jsonify({})  # Suggestions are only a help: a ticker still works
+
+
 # ---------- The AI agent ----------
 
 def read_question(data):
@@ -108,7 +124,7 @@ def read_question(data):
             context = (f"The user uploaded a report called '{name}'. Questions are about "
                        "it, unless they clearly ask about something else.")
         else:
-            ticker, period = tools._check_ticker(data["ticker"]), data["period"]
+            ticker, period = tools.check_ticker(data["ticker"]), data["period"]
             context = (f"The user is looking at {ticker} over the period {period}. Use "
                        "these when the question names no other ticker or period.")
     except (TypeError, KeyError, AttributeError):
@@ -123,20 +139,25 @@ def read_question(data):
     return question, history, context, memory, report_id
 
 
-def take_question(visitor):
-    """Count one question. Returns a message if today's limit is reached."""
+def take_calls(calls):
+    """Count LLM calls about to be made. Returns a message if over today's limit."""
+    if not ONLINE:
+        return None
+    # Render puts the visitor's address first in this header.
+    address = request.headers.get("X-Forwarded-For", request.remote_addr or "")
+    visitor = address.split(",")[0].strip()
     today = datetime.now(timezone.utc).date()  # OpenRouter's day is in UTC too
     with used_lock:
         for key in [key for key in used if key[0] != today]:
             del used[key]
-        if used[today, "everyone"] >= DAILY_LIMIT:
-            return ("Today's free AI questions are finished. Come back tomorrow. "
+        if used[today, "everyone"] + calls > DAILY_LIMIT:
+            return ("Today's free AI answers are finished. Come back tomorrow. "
                     "The dashboard still works.")
-        if used[today, "visitor", visitor] >= VISITOR_LIMIT:
-            return (f"You have used your {VISITOR_LIMIT} questions for today. Come "
-                    "back tomorrow. The dashboard still works.")
-        used[today, "everyone"] += 1
-        used[today, "visitor", visitor] += 1
+        if used[today, "visitor", visitor] + calls > VISITOR_LIMIT:
+            return ("You have used your free AI answers for today. Come back tomorrow. "
+                    "The dashboard still works.")
+        used[today, "everyone"] += calls
+        used[today, "visitor", visitor] += calls
 
 
 @app.post("/api/ask")
@@ -151,12 +172,9 @@ def ask():
     if report_id and not rag.has_report(str(report_id)):
         return jsonify(error="This report is no longer on the website. Upload it again."), 410
 
-    if ONLINE:
-        # Render puts the visitor's address first in this header.
-        address = request.headers.get("X-Forwarded-For", request.remote_addr)
-        error = take_question(address.split(",")[0].strip())
-        if error:
-            return jsonify(error=error), 429
+    error = take_calls(QUESTION_CALLS)
+    if error:
+        return jsonify(error=error), 429
 
     # The agent works in its own thread and puts every step in a queue. Meanwhile
     # we send the steps on, one line of JSON each. None means it has finished.
@@ -164,9 +182,9 @@ def ask():
 
     def work():
         try:
-            answer = run_agent(*question, on_step=steps.put)
-            steps.put({"type": "answer", "text": answer,
-                       "html": markdown.render(answer)})
+            text, found_charts = run_agent(*question, on_step=steps.put)
+            steps.put({"type": "answer", "text": text, "html": markdown.render(text),
+                       "charts": found_charts})
         except Exception:
             app.logger.exception("The agent failed")
             steps.put({"type": "error", "text": "Something went wrong. Try again."})
@@ -180,15 +198,15 @@ def ask():
 def add_report():
     """Store an uploaded report, sending each stage to the browser."""
     data = request.get_json(silent=True)
-    pages = data.get("pages") if isinstance(data, dict) else None
-    if not isinstance(pages, list) or not all(isinstance(p, str) for p in pages):
+    parts = data.get("parts") if isinstance(data, dict) else None
+    try:
+        parts = [{"label": part["label"][:80], "text": part["text"][:]} for part in parts]
+    except (TypeError, KeyError):
         return jsonify(error="The report could not be read."), 400
 
     def stages():
         try:
-            yield from rag.add_report(pages)
-            if isinstance(data.get("old_id"), str):
-                rag.delete_report(data["old_id"])  # A visitor keeps one report
+            yield from rag.add_report(parts)
         except ValueError as error:
             yield {"type": "error", "text": str(error)}
         except Exception:
@@ -196,6 +214,30 @@ def add_report():
             yield {"type": "error", "text": "The report could not be added. Try again."}
 
     return send_lines(stages())
+
+
+@app.post("/api/report/summary")
+def report_summary():
+    report_id = (request.get_json(silent=True) or {}).get("report_id")
+    if not isinstance(report_id, str) or not rag.has_report(report_id):
+        return jsonify(error="This report is no longer on the website. Upload it again."), 410
+    error = take_calls(SUMMARY_CALLS)
+    if error:
+        return jsonify(error=error), 429
+    result = summarise(report_id)
+    if result is None:
+        return jsonify(error="The AI could not write the summary. Wait a minute and try again."), 502
+    text, found_charts = result
+    return jsonify(text=text, html=markdown.render(text), charts=found_charts)
+
+
+@app.post("/api/report/delete")
+def delete_report():
+    # Only the visitor's own browser knows the report's id, so nobody else can do this.
+    report_id = (request.get_json(silent=True) or {}).get("report_id")
+    if isinstance(report_id, str):
+        rag.delete_report(report_id)
+    return jsonify({})
 
 
 def send_lines(items):

@@ -1,61 +1,73 @@
 {% extends "base.html" %}
 {% block title %}Dashboard{% endblock %}
 {% block main %}
-<div class="dashboard">
-  <aside>
-    <form id="search" class="search">
-      <label for="ticker">Company ticker</label>
-      <div class="row">
-        <input id="ticker" placeholder="RELIANCE.NS" required autocomplete="off" autocapitalize="characters">
-        <button>Show</button>
-      </div>
-    </form>
-    <ul class="watchlist" aria-label="Popular companies">
-      {% for ticker, name in watchlist.items() %}
-      <li><button data-ticker="{{ ticker }}">
-        <span><b>{{ name }}</b><small>{{ ticker }}</small></span>
-        <svg class="spark" aria-hidden="true" viewBox="0 0 100 30" preserveAspectRatio="none"></svg>
-        <span class="change"></span>
-      </button></li>
-      {% endfor %}
-    </ul>
-  </aside>
+<div class="page-head">
+  <div>
+    <h1>Dashboard</h1>
+    <p>Indian stocks from NSE and BSE</p>
+  </div>
+  <form id="search" class="search" role="search">
+    <label class="hidden" for="ticker">Company name or ticker</label>
+    <input id="ticker" list="suggestions" placeholder="Company name or ticker" required autocomplete="off">
+    <datalist id="suggestions"></datalist>
+    <button class="primary">Search</button>
+  </form>
+</div>
 
-  <section aria-busy="true" id="stock">
-    <div class="stock-head">
+<div class="dash">
+  <section id="stock" aria-busy="true">
+    <div class="card overview">
       <div>
-        <h1 id="name">Loading…</h1>
-        <p id="about"></p>
+        <h2 id="name" class="value"></h2>
+        <p class="tags"><span class="tag" id="symbol"></span><span class="tag" id="market" hidden></span><span id="about"></span></p>
       </div>
-      <div class="periods" role="group" aria-label="Period">
-        {% for value, label in periods.items() %}
-        <button data-period="{{ value }}" aria-pressed="false">{{ label }}</button>
-        {% endfor %}
+      <div class="actions">
+        <button id="star" aria-pressed="false">Add to watchlist</button>
+        <button class="primary" id="talk">Ask AI about this stock</button>
+      </div>
+      <div class="price-line">
+        <span class="price value" id="price"></span>
+        <span class="change" id="day-change"></span>
+        <small id="updated"></small>
       </div>
     </div>
-    <p class="price"><span id="price"></span> <span id="change" class="change"></span></p>
-    <button id="talk" aria-expanded="false" aria-controls="chatbox">Talk about this stock</button>
-    <p class="message" id="message" role="alert" hidden></p>
-    <p class="readout" id="readout"></p>
-    <div class="chart" id="chart"></div>
-    <dl class="figures">
-      <div><dt>Highest close</dt><dd id="high"></dd></div>
-      <div><dt>Lowest close</dt><dd id="low"></dd></div>
-      <div><dt>Average close</dt><dd id="average"></dd></div>
-      <div><dt>Average shares traded a day</dt><dd id="volume"></dd></div>
+    <p class="message card" id="message" role="alert" hidden></p>
+
+    <div class="card">
+      <div class="card-head">
+        <h3>Price and volume <span class="change" id="change"></span></h3>
+        <div class="segments" role="group" aria-label="Period">
+          {% for value, label in periods.items() %}<button data-period="{{ value }}" aria-pressed="false">{{ label }}</button>{% endfor %}
+        </div>
+      </div>
+      <div class="price-chart value" id="chart"></div>
+      <p class="fine">Drag the bar below the chart to zoom, or hold Ctrl and scroll. Drag the chart to move. <span id="source"></span></p>
+    </div>
+
+    <dl class="stats">
+      {% for id, label in [('high', 'Highest close'), ('low', 'Lowest close'), ('average', 'Average close'), ('volume', 'Average daily volume'),
+                           ('year-high', '52-week high'), ('year-low', '52-week low'), ('pe', 'Price to earnings'), ('cap', 'Market value')] %}
+      <div class="card"><dt>{{ label }}</dt><dd class="value" id="{{ id }}"></dd></div>
+      {% endfor %}
     </dl>
-    <p class="fine" id="source"></p>
   </section>
 
-  <section class="chatbox" id="chatbox" aria-label="Chat">
-    <h2 id="talk-about"></h2>
-    {% include "_team.html" %}
-    {% with starters = ["How has this stock done?", "What does this company do?", "Compare it with TCS.NS"], placeholder = "Ask about this stock" %}
-    {% include "_chat.html" %}
-    {% endwith %}
-  </section>
+  <aside class="card watch">
+    <h3>Watchlist</h3>
+    <ul id="watchlist" data-start='{{ watchlist | tojson }}'></ul>
+  </aside>
 </div>
+
+<aside class="drawer card" id="drawer" aria-label="Ask AI" inert>
+  <div class="card-head">
+    <h3 id="drawer-title">Ask AI</h3>
+    <button class="icon" id="close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  {% with starters = ["How has this stock done?", "Show its price chart", "Compare it with TCS.NS"], placeholder = "Ask about this stock" %}
+  {% include "_chat.html" %}
+  {% endwith %}
+</aside>
 {% endblock %}
 {% block scripts %}
-<script src="{{ url_for('static', filename='chat.js') }}"></script>
-<script src="{{ url_for('static', filename='dashboard.js') }}"></script>{% endblock %}
+{% for file in ["charts.js", "chat.js", "dashboard.js"] %}<script src="{{ url_for('static', filename=file) }}"></script>{% endfor %}
+{% endblock %}

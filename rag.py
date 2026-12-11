@@ -3,7 +3,7 @@
 Part 1, once per report: text -> chunk by tokens -> vectors -> vector database
 Part 2, per question:    question -> vector -> find the most similar chunks
 
-The browser reads the PDF (static/report.js), and the Analyst in agent.py writes
+The browser reads the file (static/files.js), and the Analyst in agent.py writes
 the answer. The free web host is too small for vectors, so there the chunks are
 searched by their words instead.
 """
@@ -24,15 +24,21 @@ except ImportError:
 DB_FOLDER = Path(__file__).parent / "vector_db"
 CHUNK_TOKENS = 200   # The embedding model reads at most 256 tokens at a time
 OVERLAP_TOKENS = 40  # Shared by neighbouring chunks, so no sentence is lost
-TOP_CHUNKS = 4       # How many chunks to give the LLM
+TOP_CHUNKS = 6       # How many chunks to give the LLM
 BATCH = 64           # How many chunks to turn into vectors at a time
+SUMMARY_CHUNKS = 30  # A summary reads a whole report up to this many chunks...
+SUMMARY_TOPICS = [   # ...and for a longer one, the best chunks for each of these
+    "company overview and business", "total revenue and sales",
+    "net profit and loss", "expenses and costs", "growth compared with last year",
+    "assets, liabilities, debt and cash flow", "segment results", "risks and concerns",
+]
 MAX_REPORTS = 10     # Online, most reports kept at once (oldest go first)
 
 # A small free model that runs on your computer. It turns text into a vector:
 # 384 numbers that capture the meaning. It downloads (80 MB) on first use.
 embedder = ONNXMiniLM_L6_V2() if chromadb else None
 
-# Online only: {report_id: [(page, chunk), ...]}. Lost when the website restarts.
+# Online only: {report_id: [(place, chunk), ...]}. Lost when the website restarts.
 word_reports = {}
 
 
@@ -43,7 +49,7 @@ def get_collection():
     )
     # "cosine" compares the direction of two vectors: closer = more similar.
     return client.get_or_create_collection(
-        "uploads",
+        "documents",
         embedding_function=None,  # We make the vectors ourselves, to see how
         configuration={"hnsw": {"space": "cosine"}},
     )
@@ -79,21 +85,23 @@ def make_chunks(text, tokenize):
     return chunks
 
 
-def add_report(pages):
-    """Part 1: store a report, given the text of each page.
+def add_report(parts):
+    """Part 1: store a report, given its parts as [{"label": ..., "text": ...}].
+
+    The label says where the text is, such as "page 6" or "sheet Sales".
 
     Yields each stage as it happens, so the website can show the progress.
     """
-    yield {"stage": "Split", "detail": f"Cutting {len(pages)} pages into pieces"}
+    yield {"stage": "Split", "detail": "Cutting the text into pieces"}
     tokenize = get_tokenizer()
-    chunks, numbers = [], []
-    for number, text in enumerate(pages, start=1):
+    chunks, places = [], []
+    for part in parts:
         # encode/decode drops broken characters that some PDFs contain.
-        for chunk in make_chunks(text.encode("utf-8", "ignore").decode(), tokenize):
+        for chunk in make_chunks(part["text"].encode("utf-8", "ignore").decode(), tokenize):
             chunks.append(chunk)
-            numbers.append(number)
+            places.append(part["label"])
     if not chunks:
-        raise ValueError("No text found. It may be a scanned PDF (pictures of pages).")
+        raise ValueError("No text found. It may be empty, or a scan (pictures of pages).")
 
     report_id = uuid.uuid4().hex  # Impossible to guess, so reports stay private
     if chromadb:
@@ -106,17 +114,17 @@ def add_report(pages):
                 ids=[f"{report_id}-{i + n}" for n in range(len(batch))],
                 documents=batch,
                 embeddings=embedder(batch),  # 384 numbers for every chunk
-                metadatas=[{"report": report_id, "page": page}
-                           for page in numbers[i:i + BATCH]],
+                metadatas=[{"report": report_id, "place": place, "number": i + n}
+                           for n, place in enumerate(places[i:i + BATCH])],
             )
     else:
         yield {"stage": "Index", "detail": f"Storing {len(chunks)} pieces"}
         while len(word_reports) >= MAX_REPORTS:
             word_reports.pop(next(iter(word_reports)))
-        word_reports[report_id] = list(zip(numbers, chunks))
+        word_reports[report_id] = list(zip(places, chunks))
 
     yield {"stage": "Ready", "detail": "Ready. Ask a question about the report",
-           "report_id": report_id, "pages": len(pages), "chunks": len(chunks)}
+           "report_id": report_id, "parts": len(parts), "chunks": len(chunks)}
 
 
 def has_report(report_id):
@@ -127,7 +135,7 @@ def has_report(report_id):
 
 
 def delete_report(report_id):
-    """Remove a report that its visitor has replaced."""
+    """Remove a report that its visitor has deleted."""
     if chromadb:
         get_collection().delete(where={"report": report_id})
     else:
@@ -145,7 +153,7 @@ def search_report(report_id, query):
         where={"report": report_id},
     )
     return [
-        {"pdf_page": detail["page"], "similarity": round(1 - distance, 2), "text": text}
+        {"place": detail["place"], "similarity": round(1 - distance, 2), "text": text}
         for text, detail, distance in zip(
             found["documents"][0], found["metadatas"][0], found["distances"][0]
         )
@@ -173,4 +181,19 @@ def search_words(report, query):
                 c[word] + 1.2 * (0.25 + 0.75 * lengths[i] / average))
 
     best = sorted(range(len(report)), key=lambda i: -scores[i])[:TOP_CHUNKS]
-    return [{"pdf_page": report[i][0], "text": report[i][1]} for i in best if scores[i]]
+    return [{"place": report[i][0], "text": report[i][1]} for i in best if scores[i]]
+
+
+def passages_for_summary(report_id):
+    """The parts of a report worth reading for a summary."""
+    if chromadb:
+        rows = get_collection().get(where={"report": report_id})
+        chunks = sorted(zip(rows["metadatas"], rows["documents"]), key=lambda row: row[0]["number"])
+        chunks = [(detail["place"], text) for detail, text in chunks]
+    else:
+        chunks = word_reports[report_id]
+    passages = [{"place": place, "text": text} for place, text in chunks]
+    if len(passages) <= SUMMARY_CHUNKS:
+        return passages
+    wanted = {found["text"] for topic in SUMMARY_TOPICS for found in search_report(report_id, topic)}
+    return [passage for passage in passages if passage["text"] in wanted]

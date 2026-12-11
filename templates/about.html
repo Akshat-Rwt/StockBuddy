@@ -1,49 +1,37 @@
 {% extends "base.html" %}
 {% block title %}About us{% endblock %}
 {% block main %}
-<section class="hero">
-  <div class="hero-text">
-    <h1>Four AI helpers study a stock while you watch</h1>
-    <p>StockBuddy looks up real prices of Indian companies, works out the numbers in Python, and explains them in plain words. Give it a company's report and it answers from that too.</p>
-    <a class="button" href="{{ url_for('dashboard') }}">See the stocks</a>
-    <a class="button plain" href="{{ url_for('report_page') }}">Ask a report</a>
-  </div>
-  <div class="hero-chart" id="hero-chart"></div>
-  <p class="fine" id="hero-note"></p>
+<section class="about-hero">
+  <h1>Understand a company before you form an opinion</h1>
+  <p>StockBuddy shows how Indian stocks have moved, and uses AI to explain prices and financial reports in plain words. It is made for learning, so it never tells you what to buy or sell.</p>
+  <a class="button primary" href="{{ url_for('reports_page') }}">Upload a report</a>
+  <a class="button" href="{{ url_for('dashboard') }}">See the stocks</a>
 </section>
 
-<section>
+<section class="about-grid">
+  <div class="card"><h3>Stock analytics</h3><p>Candlestick and volume charts for NSE and BSE companies, with key figures and a watchlist of your own.</p></div>
+  <div class="card"><h3>Report intelligence</h3><p>Upload a PDF, Word, Excel, CSV or text file. You get a summary, and answers that say where in the report each fact is.</p></div>
+  <div class="card"><h3>Charts you can check</h3><p>When figures are easier to see than read, the AI draws them. Python first checks that every figure is really in the data.</p></div>
+</section>
+
+<section class="card">
   <h2>How an answer is made</h2>
   <ol class="steps">
-    <li><i class="candle" aria-hidden="true"></i><h3>Planner</h3><p>Reads your question and writes a short plan.</p></li>
-    <li><i class="candle" aria-hidden="true"></i><h3>Data Agent</h3><p>Picks the tools it needs. Python runs them and brings back real data.</p></li>
-    <li><i class="candle" aria-hidden="true"></i><h3>Analyst</h3><p>Writes the answer from that data.</p></li>
-    <li><i class="candle" aria-hidden="true"></i><h3>Reviewer</h3><p>Checks every number. A bad answer goes back to be fixed.</p></li>
+    <li><h3>Planner</h3><p>Reads your question and writes a short plan.</p></li>
+    <li><h3>Data Agent</h3><p>Picks the tools it needs. Python runs them and brings back real data.</p></li>
+    <li><h3>Analyst</h3><p>Writes the answer, with a chart if it helps.</p></li>
+    <li><h3>Reviewer</h3><p>Checks the answer. A bad one goes back to be fixed.</p></li>
   </ol>
 </section>
 
-<section class="two">
-  <div>
-    <h2>Which AI is this?</h2>
-    <p class="model">{{ model }}</p>
-    <p>One AI model plays all four helpers. The website reaches it through OpenRouter. It chooses tools and writes words, but never does the maths: Python does.</p>
-  </div>
-  <div>
-    <h2>What it is built with</h2>
-    <dl class="built">
-      <div><dt>Flask</dt><dd>runs this website</dd></div>
-      <div><dt>yfinance and Pandas</dt><dd>fetch prices and calculate</dd></div>
-      <div><dt>OpenRouter</dt><dd>connects to the AI</dd></div>
-      <div><dt>RAG</dt><dd>finds the right pages of a report</dd></div>
-    </dl>
-  </div>
+<section class="card">
+  <h2>Technology</h2>
+  <dl class="built">
+    <div><dt>AI model</dt><dd>{{ model }}, through OpenRouter</dd></div>
+    <div><dt>Website</dt><dd>Python and Flask</dd></div>
+    <div><dt>Stock data</dt><dd>Yahoo Finance, calculated with Pandas</dd></div>
+    <div><dt>Report search</dt><dd>RAG: {{ "ChromaDB vectors" if vectors else "word search" }}</dd></div>
+    <div><dt>Charts</dt><dd>Apache ECharts</dd></div>
+  </dl>
 </section>
-{% endblock %}
-{% block scripts %}
-<script>
-  getJSON("/api/prices?ticker=RELIANCE.NS&period=3mo").then(data => {
-    drawCandles($("#hero-chart"), data.candles);
-    $("#hero-note").textContent = "Reliance Industries, last 3 months, up to " + niceDate(data.end_date);
-  }).catch(() => $("#hero-chart").remove());
-</script>
 {% endblock %}

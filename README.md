@@ -33,7 +33,7 @@ Keep `.env` private. `.gitignore` stops it from being uploaded to GitHub.
 .venv\Scripts\python app.py
 ```
 
-Then open http://localhost:5000. It has three pages: Dashboard, Ask a report, and About us.
+Then open http://localhost:5000. It has four pages: Dashboard, Ask AI, Reports and About us.
 
 **Put it online**
 
@@ -44,8 +44,8 @@ GitHub Pages cannot run Python, so GitHub holds the code and [Render](https://re
 3. When Render asks for `OPENROUTER_API_KEY`, paste your key there.
 
 Online, reports are searched by words instead of vectors, because Render's free plan has only
-512 MB of memory, and an uploaded report is forgotten when the site restarts. All visitors share your key, so each gets 3 questions a day and everyone together 10. Change
-`VISITOR_LIMIT` and `DAILY_LIMIT` in `app.py`. The site takes about a minute to wake after 15 quiet minutes.
+512 MB of memory, and an uploaded report is forgotten when the site restarts. All visitors share your key, so each gets about 3 questions and a summary a day, and everyone together about 10 questions.
+Change `VISITOR_LIMIT` and `DAILY_LIMIT` in `app.py`. The site takes about a minute to wake after 15 quiet minutes.
 
 **Test the code** (optional)
 
@@ -75,7 +75,8 @@ IDs ending in `:free` cost nothing.
 | File | Responsibility |
 |---|---|
 | `app.py` | The Flask website: the pages, the data they ask for, and the daily limits |
-| `templates/` | The HTML of the three pages |
+| `charts.py` | Checks every chart the AI asks for, so made-up figures are never drawn |
+| `templates/` | The HTML of the pages |
 | `static/` | The design and animations (CSS), and the chart and chat (JavaScript) |
 | `agent.py` | The agent: talks to the LLM, runs the tools it requests, loops |
 | `tools.py` | The four tools: fetches data and does the calculations |
@@ -88,14 +89,15 @@ IDs ending in `:free` cost nothing.
 | `.env` | Your secret API key |
 | `.env.example` | Template for `.env`, with no real key |
 
-## 4. The four tools
+## 4. The five tools
 
 | Tool | Inputs | Returns |
 |---|---|---|
 | `fetch_stock_data` | ticker, period | Daily open, high, low, close, volume (newest 30 rows at most) |
 | `calculate_stock_metrics` | ticker, period | Average, highest and lowest close, % change, average volume |
 | `get_company_information` | ticker | Name, sector, industry, market cap (in crore rupees) |
-| `search_report` | query | The 4 most relevant passages from the uploaded PDF, with page numbers (only on the report page) |
+| `calculate_figures` | labels, values | Total, average, growth % and shares of figures found in a report |
+| `search_report` | query | The 6 most relevant passages from the uploaded report, and where they are (only on the Reports page) |
 
 Percentage change is `((last_close - first_close) / first_close) * 100`.
 
@@ -140,7 +142,7 @@ This is one possible run. The LLM may choose differently.
 
 1. `app.py` passes your question to `run_agent()` in `agent.py`.
 2. `make_plan()` asks the Planner for a short plan. Then `run_agent()` sends the question, the plan
-   and the four tool descriptions to the LLM.
+   and the tool descriptions to the LLM.
 3. The LLM replies with a request instead of an answer. It is only text:
 
    ```json
@@ -181,25 +183,33 @@ a small **multi-agent** system: one LLM playing four roles, each with its own sy
 
 RAG means **Retrieval-Augmented Generation**: find the right text, give it to the LLM, let it answer.
 
-To try it, open "Ask a report", drop in a PDF and wait until it says Ready.
-Then ask, for example, *"What are the main risks?"*
+To try it, open Reports and drop in a PDF, DOCX, XLSX, CSV or TXT file. A summary is written, then
+you can ask, for example, *"What are the main risks?"* or *"Show the revenue growth in a chart"*.
 
 | Step | What happens | Where in `rag.py` |
 |---|---|---|
-| 1. Load | Your browser reads the text from the PDF | `static/report.js` |
+| 1. Load | Your browser reads the text from the file | `static/files.js` |
 | 2. Tokenize and chunk | Split the text into tokens, then pieces of 200 tokens that overlap by 40 | `make_chunks()` |
 | 3. Vectorize | Turn each chunk into 384 numbers that capture its meaning | `embedder()` |
 | 4. Store | Save the vectors in ChromaDB, in the `vector_db` folder | `add_report()` |
-| 5. Retrieve | Turn the query into a vector and find the 4 most similar chunks | `search_report()` |
+| 5. Retrieve | Turn the query into a vector and find the 6 most similar chunks | `search_report()` |
 | 6. Generate | The Analyst writes the answer from those chunks, with page numbers | `agent.py` |
 
 Because the LLM decides when to search, and can search again with other words, this is **agentic RAG**.
 
 - Scanned PDFs (pictures of pages) do not work, because they contain no text.
-- Adding another report replaces your earlier one. Other visitors cannot see it.
+- Reports, summaries and chats are saved in your browser (IndexedDB). Other visitors cannot see them.
+  If the server forgets a report, your browser sends its text again.
 - The passages found are sent to OpenRouter.
 - Online, step 3 is skipped and step 5 matches words (BM25) instead of meaning. The free host is
   too slow for vectors.
+
+### Charts from the AI
+
+1. The Analyst adds a block of JSON to its answer: the chart type, labels, figures and source.
+2. `charts.py` checks it. Every figure must appear in the report, a tool result or your question.
+   If one does not, the chart is left out. (This checks that the figure exists, not its label.)
+3. `static/charts.js` draws it with Apache ECharts.
 
 ### Memory
 
@@ -236,7 +246,7 @@ An LLM with a job, usually with tools and a loop. The LLM decides what to do, co
 result and decides again.
 
 **3. What is a tool?**
-An ordinary function the LLM is allowed to request. Here, the four tool functions in `tools.py`.
+An ordinary function the LLM is allowed to request. Here, the tool functions in `tools.py`.
 
 **4. What is function calling?**
 A standard format that lets an LLM reply with "please call this function with these arguments"

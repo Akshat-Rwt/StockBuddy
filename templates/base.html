@@ -4,24 +4,41 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}{% endblock %} | StockBuddy</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect x='7' width='2' height='16' fill='%232b1038'/><rect x='3' y='4' width='10' height='8' fill='%2300704a'/></svg>">
+  <meta name="description" content="Live Indian stock charts, and an AI that reads financial reports and answers from them.">
+  <script>
+    // Before anything is drawn, so the page never flashes the wrong theme.
+    try { document.documentElement.dataset.theme = localStorage.getItem("theme")
+      || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"); } catch {}
+  </script>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%232563eb'/><path d='M7 21l6-7 5 4 7-9' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/></svg>">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,400..800&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&display=swap">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
+  <a class="skip" href="#main">Skip to content</a>
   <header class="top">
-    <a class="brand" href="{{ url_for('dashboard') }}">StockBuddy</a>
-    <nav aria-label="Pages">
-      {% for name, label in [('dashboard', 'Dashboard'), ('report_page', 'Ask a report'), ('about', 'About us')] %}
+    <a class="brand" href="{{ url_for('dashboard') }}">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#2563eb"/><path d="M7 21l6-7 5 4 7-9" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      StockBuddy
+    </a>
+    <nav id="nav" aria-label="Pages">
+      {% for name, label in [('dashboard', 'Dashboard'), ('ask_page', 'Ask AI'), ('reports_page', 'Reports'), ('about', 'About us')] %}
       <a href="{{ url_for(name) }}" {% if request.endpoint == name %}aria-current="page"{% endif %}>{{ label }}</a>
       {% endfor %}
+      <p class="model" title="The AI model in use">AI model <b>{{ model }}</b></p>
     </nav>
-    <p class="ai-badge">AI in use: <b>{{ model }}</b></p>
+    <button class="icon" id="theme" aria-label="Dark mode" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path class="half" d="M12 4a8 8 0 0 1 0 16z"/></svg>
+    </button>
+    <button class="icon" id="menu" aria-label="Menu" aria-expanded="false" aria-controls="nav">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
   </header>
-  <main>{% block main %}{% endblock %}</main>
-  <footer>For education only. Not investment advice. Prices come from Yahoo Finance and can be late or wrong.</footer>
+  <main id="main">{% block main %}{% endblock %}</main>
+  <footer>For education only. Not investment advice. Prices come from Yahoo Finance and can be late or wrong. AI model: {{ model }}.</footer>
+  <div id="toasts" role="status"></div>
   <script src="{{ url_for('static', filename='common.js') }}"></script>
   {% block scripts %}{% endblock %}
 </body>

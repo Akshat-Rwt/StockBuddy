@@ -7,68 +7,59 @@ const rupees = n => "₹" + number(n);
 const niceDate = text => new Date(text + "T00:00").toLocaleDateString(
   "en-IN", { day: "numeric", month: "short", year: "numeric" });
 
-async function getJSON(url, options) {
-  let data;
+// Saved in this browser only. Storage can be full or turned off.
+function load(key, otherwise) {
+  try { return JSON.parse(localStorage.getItem(key)) ?? otherwise; } catch { return otherwise; }
+}
+function save(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* not saved */ }
+}
+
+// Add an element. It takes text, never HTML, so it is always safe.
+function add(parent, tag, text = "", className = "") {
+  const element = document.createElement(tag);
+  element.textContent = text;
+  element.className = className;
+  parent.append(element);
+  return element;
+}
+
+function toast(text, kind = "good") {
+  const note = add($("#toasts"), "p", text, kind);
+  setTimeout(() => note.remove(), 5000);
+}
+
+async function getJSON(url, data) {
+  let response, reply;
   try {
-    const response = await fetch(url, options);
-    data = await response.json();
+    response = await fetch(url, data && {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    });
+    reply = await response.json();
   } catch {
     throw new Error("The website could not be reached. Try again in a minute.");
   }
-  if (data.error) throw new Error(data.error);
-  return data;
+  if (reply.error) throw Object.assign(new Error(reply.error), { status: response.status });
+  return reply;
 }
 
-// Draw a candlestick chart. Each candle is [date, open, high, low, close, volume].
-// onPoint, if given, is called with the candle being pointed at.
-function drawCandles(box, candles, onPoint) {
-  const width = box.clientWidth, height = box.clientHeight;
-  const right = 64, bottom = 24, top = 8;
-  const high = Math.max(...candles.map(c => c[2]));
-  const low = Math.min(...candles.map(c => c[3]));
-  const step = (width - right) / candles.length;
-  const x = i => (i + 0.5) * step;
-  const y = price => top + (high - price) / (high - low || 1) * (height - top - bottom);
-  const body = Math.max(1.5, Math.min(step * 0.62, 22));
+// ---------- Theme and menu ----------
 
-  let svg = "";
-  for (let i = 0; i < 4; i++) {
-    const price = low + (high - low) * i / 3;
-    svg += `<line class="grid" x1="0" x2="${width - right}" y1="${y(price)}" y2="${y(price)}"/>
-      <text x="${width - right + 8}" y="${y(price) + 4}">${number(price, 0)}</text>`;
-  }
-  candles.forEach(([date, open, hi, lo, close], i) => {
-    const up = close >= open;
-    const bodyTop = y(Math.max(open, close));
-    const bodyHeight = Math.max(1, y(Math.min(open, close)) - bodyTop);
-    // Rising candles are hollow and falling ones filled, so colour is not the only clue.
-    svg += `<g class="${up ? "up" : "down"}" style="animation-delay:${Math.round(i / candles.length * 900)}ms">
-      <line x1="${x(i)}" x2="${x(i)}" y1="${y(hi)}" y2="${y(lo)}"/>
-      <rect x="${x(i) - body / 2}" y="${bodyTop}" width="${body}" height="${bodyHeight}"/></g>`;
-  });
-  const last = candles.length - 1;
-  svg += `<text x="0" y="${height - 4}">${niceDate(candles[0][0])}</text>
-    <text x="${width - right}" y="${height - 4}" text-anchor="end">${niceDate(candles[last][0])}</text>`;
-  if (onPoint) svg += `<line class="cross" x1="-9" x2="-9" y1="0" y2="${height - bottom}"/>`;
-
-  box.innerHTML = `<svg width="${width}" height="${height}" role="img"
-    aria-label="Candlestick chart from ${niceDate(candles[0][0])} to ${niceDate(candles[last][0])}">${svg}</svg>`;
-
-  if (onPoint) {
-    const cross = box.querySelector(".cross");
-    let at = last;
-    const point = i => {
-      at = Math.max(0, Math.min(last, i));
-      cross.setAttribute("x1", x(at));
-      cross.setAttribute("x2", x(at));
-      onPoint(candles[at]);
-    };
-    box.tabIndex = 0;
-    box.onpointermove = e => point(Math.floor((e.clientX - box.getBoundingClientRect().left) / step));
-    box.onkeydown = e => {
-      const move = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
-      if (move) { e.preventDefault(); point(at + move); }
-    };
-    onPoint(candles[last]);
-  }
+function showTheme() {
+  $("#theme").setAttribute("aria-pressed", document.documentElement.dataset.theme === "dark");
 }
+$("#theme").onclick = () => {
+  const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = theme;
+  try { localStorage.setItem("theme", theme); } catch { /* not saved */ }
+  showTheme();
+  document.dispatchEvent(new Event("themechange")); // Charts repaint in the new colours
+};
+showTheme();
+
+$("#menu").onclick = () => {
+  const open = $("#nav").classList.toggle("open");
+  $("#menu").setAttribute("aria-expanded", open);
+};

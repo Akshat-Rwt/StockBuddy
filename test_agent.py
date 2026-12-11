@@ -1,8 +1,12 @@
 """Quick checks that need no internet or API key. Run with: python test_agent.py"""
 
+import json
+
 import agent
 import app
+import charts
 import rag
+import tools
 
 
 def test_execute_tool():
@@ -92,17 +96,21 @@ def test_online_report():
     # Online there is no ChromaDB, and one visitor must not see another's report.
     original, rag.chromadb = rag.chromadb, None
     try:
-        *_, mine = rag.add_report(["Growth was strong.", "Crude oil is a risk."])
-        *_, other = rag.add_report(["A secret risk."])
+        *_, mine = rag.add_report([
+            {"label": "page 1", "text": "Growth was strong."},
+            {"label": "page 2", "text": "Crude oil is a risk."}])
+        *_, other = rag.add_report([{"label": "page 1", "text": "A secret risk."}])
         found = rag.search_report(mine["report_id"], "what RISK is there?")
-        assert found[0] == {"pdf_page": 2, "text": "Crude oil is a risk."}
+        assert found[0] == {"place": "page 2", "text": "Crude oil is a risk."}
         assert "secret" not in str(found)
         assert rag.search_report(mine["report_id"], "zebra") == []
+        summary = rag.passages_for_summary(mine["report_id"])
+        assert [p["place"] for p in summary] == ["page 1", "page 2"]
         rag.delete_report(mine["report_id"])
         assert not rag.has_report(mine["report_id"])
         assert rag.has_report(other["report_id"])
         try:
-            list(rag.add_report([" ", ""]))
+            list(rag.add_report([{"label": "page 1", "text": " "}]))
             raise AssertionError("an empty report was accepted")
         except ValueError:
             pass
@@ -116,17 +124,65 @@ def test_online_report():
 
 
 def test_limits():
-    app.used.clear()
-    allowed = [app.take_question("a") for _ in range(app.VISITOR_LIMIT + 1)]
-    assert [error is None for error in allowed] == [True] * app.VISITOR_LIMIT + [False]
-    others = [app.take_question(f"v{n}") for n in range(app.DAILY_LIMIT)]
-    assert others.count(None) == app.DAILY_LIMIT - app.VISITOR_LIMIT
-    app.used.clear()
+    original, app.ONLINE = app.ONLINE, True
+    try:
+        app.used.clear()
+
+        def ask_as(visitor):
+            headers = {"X-Forwarded-For": visitor}
+            with app.app.test_request_context(headers=headers):
+                return app.take_calls(app.QUESTION_CALLS) is None
+
+        assert [ask_as("a") for _ in range(4)] == [True, True, True, False]
+        # Everyone together: 10 questions a day, and "a" has used 3 of them.
+        assert sum(ask_as(f"v{n}") for n in range(20)) == 7
+    finally:
+        app.ONLINE = original
+        app.used.clear()
+
+
+def test_charts():
+    facts = ["Revenue was ₹1,20,500 crore in 2024 and 1,50,000.48 in 2025. Loss (500)"]
+    good = {"type": "line", "title": "Revenue", "xAxis": ["2024", "2025"],
+            "series": [{"name": "Revenue", "data": [120500, 150000.5]}]}
+
+    def read(spec):
+        return charts.read_charts(f"Text.\n```chart\n{json.dumps(spec)}\n```", facts)
+
+    text, found = read(good)
+    assert text == "Text." and found[0]["series"][0]["data"] == [120500, 150000.5]
+    assert read({**good, "type": "bar", "series": [{"data": [-500, 2025]}]})[1]
+    assert read({"type": "candlestick", "ticker": "tcs.ns", "period": "1mo"})[1]
+    for bad in [
+        {**good, "series": [{"data": [120500, 999]}]},  # 999 was made up
+        {**good, "series": [{"data": [120500]}]},
+        {**good, "series": [{"data": [120500, "1"]}]},
+        {**good, "series": [{"data": [120500, float("nan")]}]},
+        {**good, "series": "x"},
+        {**good, "type": "pie", "series": [{"data": [120500, -500]}]},
+        {**good, "type": "<script>"},
+        {"type": "candlestick", "ticker": "AAPL", "period": "1mo"},
+        [], 5,
+    ]:
+        text, found = read(bad)
+        assert found == [] and text == "Text." + charts.LEFT_OUT, bad
+    assert charts.read_charts("Just text.", facts) == ("Just text.", [])
+
+
+def test_calculate_figures():
+    result = tools.calculate_figures(["2023", "2024", "2025"], [100, 150, 120])
+    assert result["change_percent_first_to_last"] == 20
+    assert [s["percent"] for s in result["change_percent_at_each_step"]] == [50, -20]
+    assert (result["highest"], result["total"]) == ("2024", 370)
+    loss = tools.calculate_figures(["a", "b"], [-5, 10])
+    assert loss["change_percent_first_to_last"] == "Not meaningful"
+    assert "share_percent" not in loss
+    assert "error" in tools.calculate_figures(["a"], [1, 2])
 
 
 def test_pages():
     client = app.app.test_client()
-    for page in ["/", "/report", "/about"]:
+    for page in ["/", "/ask", "/reports", "/about"]:
         html = client.get(page).get_data(as_text=True)
         assert agent.MODEL in html, page  # Every page says which AI it uses
     assert "<script>" not in app.markdown.render("<script>alert(1)</script>")
@@ -143,5 +199,7 @@ if __name__ == "__main__":
     test_read_question()
     test_online_report()
     test_limits()
+    test_charts()
+    test_calculate_figures()
     test_pages()
     print("All tests passed.")

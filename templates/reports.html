@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Reports{% endblock %}
+{% block main %}
+<div class="page-head">
+  <div>
+    <h1>AI Financial Report Analyzer</h1>
+    <p>Upload a report, read its summary, and ask questions about it</p>
+  </div>
+</div>
+
+<div class="reports">
+  <aside class="card">
+    <button class="primary wide" id="new">Upload a report</button>
+    <h3>Your reports</h3>
+    <ul id="list"></ul>
+    <p class="fine">Saved in this browser only. Parts of a report are sent to the AI to answer you.</p>
+  </aside>
+
+  <section id="upload">
+    <label class="drop card" id="drop">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V5M7 10l5-5 5 5M5 19h14"/></svg>
+      <b>Drop a report here</b>
+      <span class="button">Browse files</span>
+      <small>PDF, Word (DOCX), Excel (XLSX), CSV or TXT, up to 50 MB</small>
+      <input id="file" type="file" accept=".pdf,.docx,.xlsx,.csv,.txt">
+    </label>
+    <div class="card progress" id="progress" hidden>
+      <div class="card-head"><h3 id="file-name"></h3><small id="file-size"></small></div>
+      <progress id="bar" max="100" value="0" aria-label="Upload progress"></progress>
+      <ol class="stages" id="stages">
+        {% for stage, label in [("Read", "Read"), ("Split", "Split"), ("Index", "Vectorize" if vectors else "Index"), ("Ready", "Ready")] %}<li data-stage="{{ stage }}">{{ label }}</li>{% endfor %}
+      </ol>
+      <p class="working" id="stage" role="status"></p>
+    </div>
+    <p class="message card" id="upload-error" role="alert" hidden></p>
+  </section>
+
+  <section id="report" hidden>
+    <div class="card">
+      <div class="card-head">
+        <div><h2 id="report-name"></h2><small id="report-about"></small></div>
+        <div class="actions">
+          <button id="download">Download analysis</button>
+          <button class="danger" id="delete">Delete</button>
+        </div>
+      </div>
+      <div class="segments" role="group" aria-label="View">
+        <button data-view="summary">Summary</button><button data-view="chat">Chat</button><button data-view="charts">Charts</button>
+      </div>
+    </div>
+    <div class="card" id="view-summary"></div>
+    <div class="card chatbox" id="view-chat" hidden>
+      {% with starters = ["What is the total revenue?", "Show the revenue growth in a chart", "What is the net profit?", "What are the main risks?"], placeholder = "Ask about this report" %}
+      {% include "_chat.html" %}
+      {% endwith %}
+    </div>
+    <div class="card" id="view-charts" hidden></div>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}
+{% for file in ["charts.js", "chat.js", "files.js", "reports.js"] %}<script src="{{ url_for('static', filename=file) }}"></script>{% endfor %}
+{% endblock %}

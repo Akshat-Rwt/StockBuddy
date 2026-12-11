@@ -27,7 +27,7 @@ LAST_PRICE_NOTE = (
 
 # ---------- Small helpers (not tools: the LLM cannot call these) ----------
 
-def _check_ticker(ticker):
+def check_ticker(ticker):
     """Clean the ticker, or raise ValueError if it is not an Indian ticker."""
     ticker = str(ticker).strip().upper()
     # .NS = National Stock Exchange, .BO = Bombay Stock Exchange
@@ -37,6 +37,18 @@ def _check_ticker(ticker):
             "It must end in .NS or .BO, for example RELIANCE.NS."
         )
     return ticker
+
+
+def _rounded(number):
+    return round(number, 2) if isinstance(number, (int, float)) else "Not available"
+
+
+@lru_cache(maxsize=256)
+def find_companies(words):
+    """Suggest Indian tickers for a company name, as {ticker: name}."""
+    found = yf.Search(words, max_results=10, news_count=0).quotes
+    return {q["symbol"]: q.get("longname") or q.get("shortname") or q["symbol"]
+            for q in found if q.get("symbol", "").endswith((".NS", ".BO"))}
 
 
 def _retrieved_at():
@@ -72,7 +84,7 @@ def download_prices(ticker, period):
 def fetch_stock_data(ticker, period):
     """Fetch historical Open, High, Low, Close and Volume."""
     try:
-        ticker = _check_ticker(ticker)
+        ticker = check_ticker(ticker)
         data = download_prices(ticker, period)
 
         rows = []
@@ -107,7 +119,7 @@ def fetch_stock_data(ticker, period):
 def calculate_stock_metrics(ticker, period):
     """Calculate performance metrics with Pandas."""
     try:
-        ticker = _check_ticker(ticker)
+        ticker = check_ticker(ticker)
         data = download_prices(ticker, period)
         if len(data) < 2:
             raise ValueError(f"Not enough data for {ticker} to calculate metrics.")
@@ -143,7 +155,7 @@ def calculate_stock_metrics(ticker, period):
 def get_company_information(ticker):
     """Get the company's name, sector, industry and market capitalization."""
     try:
-        ticker = _check_ticker(ticker)
+        ticker = check_ticker(ticker)
         info = yf.Ticker(ticker).info
 
         name = info.get("longName") or info.get("shortName")
@@ -161,6 +173,10 @@ def get_company_information(ticker):
             "market_cap_crore_inr": (
                 round(market_cap / 10_000_000, 2) if market_cap else "Not available"
             ),
+            "price_to_earnings": _rounded(info.get("trailingPE")),
+            "highest_in_52_weeks_inr": _rounded(info.get("fiftyTwoWeekHigh")),
+            "lowest_in_52_weeks_inr": _rounded(info.get("fiftyTwoWeekLow")),
+            "market_is_open": info.get("marketState") == "REGULAR",
         }
     except Exception as error:
         return {"error": f"Could not get company information: {error}"}
@@ -174,3 +190,35 @@ def search_report(report_id, query):
         return {"passages": rag.search_report(report_id, str(query))}
     except Exception as error:
         return {"error": f"Could not search the report: {error}"}
+
+
+# ---------- Tool 5 ----------
+
+def calculate_figures(labels, values):
+    """Work out growth, totals and shares for figures found in a report."""
+    if len(labels) != len(values) or not 2 <= len(values) <= 60:
+        return {"error": "Give 2 to 60 values, with one label for each."}
+
+    def percent_change(old, new):
+        # A percentage of zero or of a loss has no sensible meaning.
+        return round((new - old) / old * 100, 2) if old > 0 else "Not meaningful"
+
+    total = sum(values)
+    result = {
+        "total": round(total, 2),
+        "average": round(total / len(values), 2),
+        "highest": labels[values.index(max(values))],
+        "lowest": labels[values.index(min(values))],
+        "difference_first_to_last": round(values[-1] - values[0], 2),
+        "change_percent_first_to_last": percent_change(values[0], values[-1]),
+        "change_percent_at_each_step": [
+            {"from": a, "to": b, "percent": percent_change(x, y)}
+            for a, b, x, y in zip(labels, labels[1:], values, values[1:])
+        ],
+    }
+    if total > 0 and min(values) >= 0:
+        result["share_percent"] = [
+            {"label": label, "percent": round(value / total * 100, 2)}
+            for label, value in zip(labels, values)
+        ]
+    return result

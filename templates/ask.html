@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Ask AI{% endblock %}
+{% block main %}
+<div class="page-head">
+  <div>
+    <h1>Ask AI</h1>
+    <p>Four AI helpers look up real data, write an answer and check it</p>
+  </div>
+  <div class="search">
+    <label>Stock <input id="ticker" value="RELIANCE.NS" autocomplete="off"></label>
+    <label>Period
+      <select id="period">{% for value, label in periods.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select>
+    </label>
+  </div>
+</div>
+<section class="card chatbox" aria-label="Chat">
+  {% with starters = ["How has this stock done?", "Compare RELIANCE.NS and TCS.NS in a chart", "What does this company do?"], placeholder = "Ask about any Indian stock" %}
+  {% include "_chat.html" %}
+  {% endwith %}
+</section>
+{% endblock %}
+{% block scripts %}
+{% for file in ["charts.js", "chat.js"] %}<script src="{{ url_for('static', filename=file) }}"></script>{% endfor %}
+<script>
+  startChat(stockChat(() => ({ ticker: $("#ticker").value, period: $("#period").value })));
+</script>
+{% endblock %}
