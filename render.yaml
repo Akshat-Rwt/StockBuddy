@@ -1,0 +1,12 @@
+# Tells Render, the free web host, how to run the website.
+services:
+  - type: web
+    name: stockbuddy
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements-online.txt
+    # One worker, because the daily question count lives in its memory.
+    startCommand: gunicorn app:app --workers 1 --threads 8 --timeout 120
+    envVars:
+      - key: OPENROUTER_API_KEY
+        sync: false  # Type the key on Render's website, never here

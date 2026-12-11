@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block main %}
+<div class="dashboard">
+  <aside>
+    <form id="search" class="search">
+      <label for="ticker">Company ticker</label>
+      <div class="row">
+        <input id="ticker" placeholder="RELIANCE.NS" required autocomplete="off" autocapitalize="characters">
+        <button>Show</button>
+      </div>
+    </form>
+    <ul class="watchlist" aria-label="Popular companies">
+      {% for ticker, name in watchlist.items() %}
+      <li><button data-ticker="{{ ticker }}">
+        <span><b>{{ name }}</b><small>{{ ticker }}</small></span>
+        <svg class="spark" aria-hidden="true" viewBox="0 0 100 30" preserveAspectRatio="none"></svg>
+        <span class="change"></span>
+      </button></li>
+      {% endfor %}
+    </ul>
+  </aside>
+
+  <section aria-busy="true" id="stock">
+    <div class="stock-head">
+      <div>
+        <h1 id="name">Loading…</h1>
+        <p id="about"></p>
+      </div>
+      <div class="periods" role="group" aria-label="Period">
+        {% for value, label in periods.items() %}
+        <button data-period="{{ value }}" aria-pressed="false">{{ label }}</button>
+        {% endfor %}
+      </div>
+    </div>
+    <p class="price"><span id="price"></span> <span id="change" class="change"></span></p>
+    <p class="message" id="message" role="alert" hidden></p>
+    <p class="readout" id="readout"></p>
+    <div class="chart" id="chart"></div>
+    <dl class="figures">
+      <div><dt>Highest close</dt><dd id="high"></dd></div>
+      <div><dt>Lowest close</dt><dd id="low"></dd></div>
+      <div><dt>Average close</dt><dd id="average"></dd></div>
+      <div><dt>Average shares traded a day</dt><dd id="volume"></dd></div>
+    </dl>
+    <p class="fine" id="source"></p>
+    <a class="button" id="ask">Ask the AI about this stock</a>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='dashboard.js') }}"></script>{% endblock %}

@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{% endblock %} | StockBuddy</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect x='7' width='2' height='16' fill='%232b1038'/><rect x='3' y='4' width='10' height='8' fill='%2300704a'/></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,400..800&display=swap">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="{{ url_for('dashboard') }}">StockBuddy</a>
+    <nav aria-label="Pages">
+      {% for name, label in [('dashboard', 'Dashboard'), ('agent_page', 'AI Agent'), ('home', 'Home')] %}
+      <a href="{{ url_for(name) }}" {% if request.endpoint == name %}aria-current="page"{% endif %}>{{ label }}</a>
+      {% endfor %}
+    </nav>
+    <p class="ai-badge">AI in use: <b>{{ model }}</b></p>
+  </header>
+  <main>{% block main %}{% endblock %}</main>
+  <footer>For education only. Not investment advice. Prices come from Yahoo Finance and can be late or wrong.</footer>
+  <script src="{{ url_for('static', filename='common.js') }}"></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>
