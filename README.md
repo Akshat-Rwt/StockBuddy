@@ -2,7 +2,7 @@
 
 Ask a question about an Indian stock. A Planner makes a plan, an LLM decides which Python tools it needs,
 Python runs them, the LLM explains the results, and a Reviewer checks the answer.
-It can also answer from annual report PDFs, using RAG.
+It can also answer from a report PDF you upload, using RAG.
 
 For learning only. This is not investment advice.
 
@@ -33,7 +33,7 @@ Keep `.env` private. `.gitignore` stops it from being uploaded to GitHub.
 .venv\Scripts\python app.py
 ```
 
-Then open http://localhost:5000. It has three pages: Dashboard, AI Agent and Home.
+Then open http://localhost:5000. It has three pages: Dashboard, Ask a report, and About us.
 
 **Put it online**
 
@@ -43,8 +43,8 @@ GitHub Pages cannot run Python, so GitHub holds the code and [Render](https://re
 2. On Render choose New, Blueprint, and pick the repository. `render.yaml` holds the settings.
 3. When Render asks for `OPENROUTER_API_KEY`, paste your key there.
 
-Online, annual reports (RAG) are off, because Render's free plan has only 512 MB of memory. All
-visitors share your key, so each gets 3 questions a day and everyone together 10. Change
+Online, reports are searched by words instead of vectors, because Render's free plan has only
+512 MB of memory, and an uploaded report is forgotten when the site restarts. All visitors share your key, so each gets 3 questions a day and everyone together 10. Change
 `VISITOR_LIMIT` and `DAILY_LIMIT` in `app.py`. The site takes about a minute to wake after 15 quiet minutes.
 
 **Test the code** (optional)
@@ -79,9 +79,9 @@ IDs ending in `:free` cost nothing.
 | `static/` | The design and animations (CSS), and the chart and chat (JavaScript) |
 | `agent.py` | The agent: talks to the LLM, runs the tools it requests, loops |
 | `tools.py` | The four tools: fetches data and does the calculations |
-| `rag.py` | RAG: tokenizes, vectorizes, stores and searches annual reports |
+| `rag.py` | RAG: tokenizes, vectorizes, stores and searches uploaded reports |
 | `requirements.txt` | Python packages to install on your computer |
-| `requirements-online.txt` | Packages for the online version (no RAG) |
+| `requirements-online.txt` | Packages for the online version (no vectors) |
 | `render.yaml` | Settings for Render, the web host |
 | `test_agent.py` | Quick tests that need no internet or API key |
 | `vector_db/` | The vector database (created when you add a report) |
@@ -95,7 +95,7 @@ IDs ending in `:free` cost nothing.
 | `fetch_stock_data` | ticker, period | Daily open, high, low, close, volume (newest 30 rows at most) |
 | `calculate_stock_metrics` | ticker, period | Average, highest and lowest close, % change, average volume |
 | `get_company_information` | ticker | Name, sector, industry, market cap (in crore rupees) |
-| `search_annual_report` | ticker, query | The 4 most relevant passages from an uploaded PDF, with page numbers |
+| `search_report` | query | The 4 most relevant passages from the uploaded PDF, with page numbers (only on the report page) |
 
 Percentage change is `((last_close - first_close) / first_close) * 100`.
 
@@ -181,12 +181,12 @@ a small **multi-agent** system: one LLM playing four roles, each with its own sy
 
 RAG means **Retrieval-Augmented Generation**: find the right text, give it to the LLM, let it answer.
 
-To try it, type a ticker, upload that company's annual report PDF on the AI Agent page and press "Add report".
-Then ask, for example, *"What does the annual report of RELIANCE.NS say about Jio?"*
+To try it, open "Ask a report", drop in a PDF and wait until it says Ready.
+Then ask, for example, *"What are the main risks?"*
 
 | Step | What happens | Where in `rag.py` |
 |---|---|---|
-| 1. Load | Read the text from the PDF | `add_report()` |
+| 1. Load | Your browser reads the text from the PDF | `static/report.js` |
 | 2. Tokenize and chunk | Split the text into tokens, then pieces of 200 tokens that overlap by 40 | `make_chunks()` |
 | 3. Vectorize | Turn each chunk into 384 numbers that capture its meaning | `embedder()` |
 | 4. Store | Save the vectors in ChromaDB, in the `vector_db` folder | `add_report()` |
@@ -196,8 +196,10 @@ Then ask, for example, *"What does the annual report of RELIANCE.NS say about Ji
 Because the LLM decides when to search, and can search again with other words, this is **agentic RAG**.
 
 - Scanned PDFs (pictures of pages) do not work, because they contain no text.
-- Each company has one report. Adding another replaces it.
-- Vectors are made on your computer, but the passages found are sent to OpenRouter.
+- Adding another report replaces your earlier one. Other visitors cannot see it.
+- The passages found are sent to OpenRouter.
+- Online, step 3 is skipped and step 5 matches words (BM25) instead of meaning. The free host is
+  too slow for vectors.
 
 ### Memory
 
@@ -334,5 +336,5 @@ Also try `Analyse WRONGNAME.NS` to see how the agent handles a tool error.
 | OpenRouter error 402 | Add credit, or use a `:free` model |
 | OpenRouter error 404 | Choose another model in `agent.py` |
 | OpenRouter error 429 | Wait a minute and retry |
-| No annual report uploaded | Upload the PDF with that ticker in the ticker box |
+| This report is no longer on the website | Upload the PDF again |
 | No price data found | Check the ticker. It must end in `.NS` or `.BO`. |

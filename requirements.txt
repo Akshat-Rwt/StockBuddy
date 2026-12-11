@@ -1,3 +1,2 @@
 -r requirements-online.txt
 chromadb>=1.0
-pypdf>=5.0

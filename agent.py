@@ -3,6 +3,7 @@
 import inspect
 import json
 import os
+from functools import partial
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -90,30 +91,29 @@ TOOL_SCHEMAS = [
     },
 ]
 
-# The report tool exists only where the RAG libraries are installed.
-if tools.rag:
-    TOOL_FUNCTIONS["search_annual_report"] = tools.search_annual_report
-    TOOL_SCHEMAS.append({
-        "type": "function",
-        "function": {
-            "name": "search_annual_report",
-            "description": "Search one company's uploaded annual report PDF and get "
-                           "the most relevant passages. Use for strategy, business "
-                           "segments, risks, revenue, profit or anything a report "
-                           "would explain. Call it again with other words if needed.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "ticker": TICKER_PARAM,
-                    "query": {
-                        "type": "string",
-                        "description": "What to look for, in English",
-                    },
+# Added only when the visitor has uploaded a report. Python already knows which
+# report it is, so the LLM chooses just the query.
+REPORT_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "search_report",
+        "description": "Search the report PDF the user uploaded and get the most "
+                       "relevant passages. Use for strategy, business segments, "
+                       "risks, revenue, profit or anything a report would explain. "
+                       "Call it again with other words if needed.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "What to look for, in English, in the words a "
+                                   "report would use",
                 },
-                "required": ["ticker", "query"],
             },
+            "required": ["query"],
         },
-    })
+    },
+}
 
 # ---------- System prompt ----------
 
@@ -122,9 +122,7 @@ DATA_PROMPT = """You are the Data Agent of StockBuddy, an educational assistant
 for Indian stocks. Your only job is to collect data with your tools. An Analyst
 will write the answer, so do not write it yourself.
 
-The ticker box in the app shows: {ticker}
-The period selector in the app shows: {period}
-Use these when the question does not name its own ticker or period.
+{context}
 
 Rules:
 - Call only the tools the question needs.
@@ -144,7 +142,7 @@ Rules:
   say so and do not make up a comparison.
 - When you report prices or metrics, state the period, its dates if known, and the
   retrieval date.
-- For annual report passages, give the PDF page numbers. Use only passages that
+- For report passages, give the PDF page numbers. Use only passages that
   answer the question. If none do, say the answer was not found in the report.
 - Give no investment advice, recommendations or price predictions.
 - If the user asked you to remember something, confirm it only if it is listed
@@ -156,9 +154,7 @@ Rules:
 PLANNER_PROMPT = """You are the Planner. Another agent will collect data to answer
 the user's last message about Indian stocks. Write a short plan for it.
 
-The ticker box in the app shows: {ticker}
-The period selector in the app shows: {period}
-Use these when the question does not name its own ticker or period.
+{context}
 
 Remembered about the user (newer facts override older ones):
 {memory}
@@ -169,7 +165,6 @@ The agent has only these tools:
 - calculate_stock_metrics(ticker, period): average, % change, high, low, volume
 - get_company_information(ticker): name, sector, industry, market cap
 {report_tool}
-
 Periods are 1mo, 3mo, 6mo or 1y. Tools take one ticker at a time.
 
 Write 1 to 5 numbered steps, one line each, with only the tools the question
@@ -192,17 +187,14 @@ Reject the draft only if:
 - it adds a company the user did not ask about (remembered favourites count as
   asked when the user refers to them)
 - it reports share prices or price metrics without the period or retrieval date
-- it uses the annual report without PDF page numbers
+- it uses the report without PDF page numbers
 - it gives investment advice or predicts prices
 
 Rounded figures and simple comparisons of tool results are fine. Ignore style.
 
 Reply with exactly APPROVED, or with REJECTED: and a short list of problems."""
 
-REPORT_TOOL = (
-    "- search_annual_report(ticker, query): passages from an uploaded annual report"
-    if tools.rag else "(Annual reports cannot be read on this website.)"
-)
+REPORT_TOOL = "- search_report(query): passages from the report the user uploaded\n"
 
 
 def create_client():
@@ -216,12 +208,12 @@ def create_client():
     return OpenAI(base_url=BASE_URL, api_key=api_key, timeout=60)
 
 
-def execute_tool(name, arguments_json):
+def execute_tool(name, arguments_json, functions):
     """Validate one tool request and run it. Returns (arguments, result)."""
     # Check 1: is the tool on our whitelist?
-    if name not in TOOL_FUNCTIONS:
+    if name not in functions:
         return arguments_json, {"error": f"Unknown tool '{name}'."}
-    function = TOOL_FUNCTIONS[name]
+    function = functions[name]
 
     # Check 2: are the arguments valid JSON, and do they fit the function?
     try:
@@ -276,14 +268,13 @@ def ask_llm(client, messages):
     return (response.choices[0].message.content or "").strip() or None
 
 
-def make_plan(client, question, history, ticker, period, memory):
+def make_plan(client, question, history, context, memory, report_id):
     """Ask the LLM, acting as the Planner, to plan the work before it starts."""
     return ask_llm(client, [
         {"role": "system",
          "content": PLANNER_PROMPT.format(
-             ticker=ticker, period=period,
-             memory="\n".join(memory) or "Nothing yet",
-             report_tool=REPORT_TOOL)},
+             context=context, memory="\n".join(memory) or "Nothing yet",
+             report_tool=REPORT_TOOL if report_id else "")},
         *history,
         {"role": "user", "content": question},
     ])
@@ -325,11 +316,13 @@ def review_answer(client, messages, draft):
     return None
 
 
-def run_agent(question, history, ticker, period, memory, on_step):
+def run_agent(question, history, context, memory, report_id, on_step):
     """Answer one question. This is the heart of the project.
 
     history: earlier messages, as [{"role": ..., "content": ...}]
+    context: what the user is looking at, such as a stock or a report
     memory: remembered facts about the user, as a list of text
+    report_id: which uploaded report can be searched, or None
     on_step: function called with each step as it happens (used by the UI)
     Returns the final answer as text.
     """
@@ -339,9 +332,14 @@ def run_agent(question, history, ticker, period, memory, on_step):
 
     history = history[-MAX_HISTORY:]
 
+    functions, schemas = dict(TOOL_FUNCTIONS), list(TOOL_SCHEMAS)
+    if report_id:
+        functions["search_report"] = partial(tools.search_report, report_id)
+        schemas.append(REPORT_SCHEMA)
+
     # Plan first. If planning fails, the agent simply works without a plan.
     plan, facts = split_plan(
-        make_plan(client, question, history, ticker, period, memory)
+        make_plan(client, question, history, context, memory, report_id)
     )
     on_step({"type": "plan", "plan": plan, "next": "Data Agent"})
 
@@ -351,8 +349,7 @@ def run_agent(question, history, ticker, period, memory, on_step):
         memory = memory + new_facts
         on_step({"type": "memory", "facts": new_facts})
 
-    task = (f"{question}\n\n[If the question names no ticker or "
-            f"period, use: {ticker}, {period}]")
+    task = f"{question}\n\n[{context}]"
     if memory:
         task += "\n\n[Remembered about the user]\n" + "\n".join(memory)
     if plan:
@@ -362,7 +359,7 @@ def run_agent(question, history, ticker, period, memory, on_step):
     # The LLM has no memory, so we send the whole conversation every time.
     messages = [
         {"role": "system",
-         "content": DATA_PROMPT.format(ticker=ticker, period=period)},
+         "content": DATA_PROMPT.format(context=context)},
         *history,
         {"role": "user", "content": task},
     ]
@@ -375,7 +372,7 @@ def run_agent(question, history, ticker, period, memory, on_step):
         # 1. Send the conversation and the tool descriptions to the LLM.
         try:
             response = client.chat.completions.create(
-                model=MODEL, messages=messages, tools=TOOL_SCHEMAS
+                model=MODEL, messages=messages, tools=schemas
             )
         except OpenAIError as error:
             return explain_api_error(error)
@@ -448,7 +445,7 @@ def run_agent(question, history, ticker, period, memory, on_step):
         # 4. Run every requested tool (there can be more than one).
         for call in reply.tool_calls:
             arguments, result = execute_tool(
-                call.function.name, call.function.arguments
+                call.function.name, call.function.arguments, functions
             )
 
             # 5. Send the result back. tool_call_id tells the LLM which

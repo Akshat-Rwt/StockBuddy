@@ -12,10 +12,7 @@ from functools import lru_cache
 import pandas as pd
 import yfinance as yf
 
-try:
-    import rag
-except ImportError:  # The free web host is too small for the RAG libraries
-    rag = None
+import rag
 
 VALID_PERIODS = ["1mo", "3mo", "6mo", "1y"]
 
@@ -68,14 +65,6 @@ def download_prices(ticker, period):
 
     # Drop incomplete days. We never fill in or guess missing prices.
     return data[["Open", "High", "Low", "Close", "Volume"]].dropna()
-
-
-def add_annual_report(ticker, pdf_file):
-    """Save an uploaded PDF for RAG. Called by the website, not by the LLM."""
-    try:
-        return rag.add_report(_check_ticker(ticker), pdf_file)
-    except Exception as error:
-        return {"error": f"Could not add the report: {error}"}
 
 
 # ---------- Tool 1 ----------
@@ -179,10 +168,9 @@ def get_company_information(ticker):
 
 # ---------- Tool 4 ----------
 
-def search_annual_report(ticker, query):
-    """Find passages in a company's uploaded annual report (RAG)."""
+def search_report(report_id, query):
+    """Find passages in the report a visitor uploaded (RAG)."""
     try:
-        ticker = _check_ticker(ticker)
-        return {"ticker": ticker, "passages": rag.search_report(ticker, str(query))}
+        return {"passages": rag.search_report(report_id, str(query))}
     except Exception as error:
-        return {"error": f"Could not search the annual report: {error}"}
+        return {"error": f"Could not search the report: {error}"}

@@ -1,25 +1,39 @@
-"""RAG (Retrieval-Augmented Generation): find answers inside annual report PDFs.
+"""RAG (Retrieval-Augmented Generation): find answers inside uploaded reports.
 
-Part 1, once per PDF:   load -> chunk by tokens -> vectors -> vector database
-Part 2, per question:   question -> vector -> find the most similar chunks
-The last step, writing the answer, is done by the Analyst in agent.py.
+Part 1, once per report: text -> chunk by tokens -> vectors -> vector database
+Part 2, per question:    question -> vector -> find the most similar chunks
+
+The browser reads the PDF (static/report.js), and the Analyst in agent.py writes
+the answer. The free web host is too small for vectors, so there the chunks are
+searched by their words instead.
 """
 
+import math
+import re
+import uuid
+from collections import Counter
 from pathlib import Path
 
-import chromadb
-from chromadb.utils.embedding_functions import ONNXMiniLM_L6_V2
-from pypdf import PdfReader
-from tokenizers import Tokenizer
+try:
+    import chromadb
+    from chromadb.utils.embedding_functions import ONNXMiniLM_L6_V2
+    from tokenizers import Tokenizer
+except ImportError:
+    chromadb = None  # Online: search by words
 
 DB_FOLDER = Path(__file__).parent / "vector_db"
 CHUNK_TOKENS = 200   # The embedding model reads at most 256 tokens at a time
 OVERLAP_TOKENS = 40  # Shared by neighbouring chunks, so no sentence is lost
 TOP_CHUNKS = 4       # How many chunks to give the LLM
+BATCH = 64           # How many chunks to turn into vectors at a time
+MAX_REPORTS = 10     # Online, most reports kept at once (oldest go first)
 
 # A small free model that runs on your computer. It turns text into a vector:
 # 384 numbers that capture the meaning. It downloads (80 MB) on first use.
-embedder = ONNXMiniLM_L6_V2()
+embedder = ONNXMiniLM_L6_V2() if chromadb else None
+
+# Online only: {report_id: [(page, chunk), ...]}. Lost when the website restarts.
+word_reports = {}
 
 
 def get_collection():
@@ -29,25 +43,32 @@ def get_collection():
     )
     # "cosine" compares the direction of two vectors: closer = more similar.
     return client.get_or_create_collection(
-        "reports",
+        "uploads",
         embedding_function=None,  # We make the vectors ourselves, to see how
         configuration={"hnsw": {"space": "cosine"}},
     )
 
 
+def word_tokens(text):
+    """The simplest tokenizer: every word is one token."""
+    return [match.span() for match in re.finditer(r"\S+", text)]
+
+
 def get_tokenizer():
-    """The embedding model's own tokenizer, without its 256-token cut-off."""
+    """A function giving where each token starts and ends in a text."""
+    if not chromadb:
+        return word_tokens
+    # The embedding model's own tokenizer, without its 256-token cut-off.
     embedder(["download the model if needed"])
     tokenizer = Tokenizer.from_str(embedder.tokenizer.to_str())
     tokenizer.no_truncation()
     tokenizer.no_padding()
-    return tokenizer
+    return lambda text: tokenizer.encode(text, add_special_tokens=False).offsets
 
 
-def make_chunks(text, tokenizer):
+def make_chunks(text, tokenize):
     """Tokenize the text and cut it into overlapping pieces."""
-    # offsets says where each token starts and ends in the original text.
-    offsets = tokenizer.encode(text, add_special_tokens=False).offsets
+    offsets = tokenize(text)
     step = CHUNK_TOKENS - OVERLAP_TOKENS
     chunks = []
     for start in range(0, len(offsets), step):
@@ -58,52 +79,70 @@ def make_chunks(text, tokenizer):
     return chunks
 
 
-def add_report(ticker, pdf_file):
-    """Part 1: put one PDF into the vector database. Returns simple statistics."""
-    # 1. Load the PDF, one page at a time.
-    pages = PdfReader(pdf_file).pages
+def add_report(pages):
+    """Part 1: store a report, given the text of each page.
 
-    # 2. Tokenize and chunk each page, remembering its page number.
-    tokenizer = get_tokenizer()
-    chunks, details = [], []
-    for number, page in enumerate(pages, start=1):
+    Yields each stage as it happens, so the website can show the progress.
+    """
+    yield {"stage": "Split", "detail": f"Cutting {len(pages)} pages into pieces"}
+    tokenize = get_tokenizer()
+    chunks, numbers = [], []
+    for number, text in enumerate(pages, start=1):
         # encode/decode drops broken characters that some PDFs contain.
-        text = (page.extract_text() or "").encode("utf-8", "ignore").decode()
-        for chunk in make_chunks(text, tokenizer):
+        for chunk in make_chunks(text.encode("utf-8", "ignore").decode(), tokenize):
             chunks.append(chunk)
-            details.append({"ticker": ticker, "page": number})
+            numbers.append(number)
     if not chunks:
         raise ValueError("No text found. It may be a scanned PDF (pictures of pages).")
 
-    # 3. Vectorize: turn every chunk into 384 numbers.
-    vectors = embedder(chunks)
+    report_id = uuid.uuid4().hex  # Impossible to guess, so reports stay private
+    if chromadb:
+        collection = get_collection()
+        for i in range(0, len(chunks), BATCH):
+            yield {"stage": "Index",
+                   "detail": f"Turning pieces into vectors: {i} of {len(chunks)}"}
+            batch = chunks[i:i + BATCH]
+            collection.add(
+                ids=[f"{report_id}-{i + n}" for n in range(len(batch))],
+                documents=batch,
+                embeddings=embedder(batch),  # 384 numbers for every chunk
+                metadatas=[{"report": report_id, "page": page}
+                           for page in numbers[i:i + BATCH]],
+            )
+    else:
+        yield {"stage": "Index", "detail": f"Storing {len(chunks)} pieces"}
+        while len(word_reports) >= MAX_REPORTS:
+            word_reports.pop(next(iter(word_reports)))
+        word_reports[report_id] = list(zip(numbers, chunks))
 
-    # 4. Store, replacing any older report for this company.
-    collection = get_collection()
-    collection.delete(where={"ticker": ticker})
-    for i in range(0, len(chunks), 1000):  # The database accepts limited batches
-        collection.add(
-            ids=[f"{ticker}-{n}" for n in range(i, min(i + 1000, len(chunks)))],
-            documents=chunks[i:i + 1000],
-            embeddings=vectors[i:i + 1000],
-            metadatas=details[i:i + 1000],
-        )
-    return {"pages": len(pages), "chunks": len(chunks)}
+    yield {"stage": "Ready", "detail": "Ready. Ask a question about the report",
+           "report_id": report_id, "pages": len(pages), "chunks": len(chunks)}
 
 
-def search_report(ticker, query):
-    """Part 2: find the chunks of one company's report closest to the query."""
-    collection = get_collection()
-    if not collection.get(where={"ticker": ticker}, limit=1)["ids"]:
-        raise ValueError(
-            f"No annual report uploaded for {ticker}. Upload its PDF on the AI Agent page."
-        )
+def has_report(report_id):
+    """Is this report still stored?"""
+    if not chromadb:
+        return report_id in word_reports
+    return bool(get_collection().get(where={"report": report_id}, limit=1)["ids"])
 
-    # 5. Vectorize the query with the same model, then find similar vectors.
-    found = collection.query(
+
+def delete_report(report_id):
+    """Remove a report that its visitor has replaced."""
+    if chromadb:
+        get_collection().delete(where={"report": report_id})
+    else:
+        word_reports.pop(report_id, None)
+
+
+def search_report(report_id, query):
+    """Part 2: find the chunks of one report closest to the query."""
+    if not chromadb:
+        return search_words(word_reports[report_id], query)
+    # Vectorize the query with the same model, then find similar vectors.
+    found = get_collection().query(
         query_embeddings=embedder([query]),
         n_results=TOP_CHUNKS,
-        where={"ticker": ticker},
+        where={"report": report_id},
     )
     return [
         {"pdf_page": detail["page"], "similarity": round(1 - distance, 2), "text": text}
@@ -111,3 +150,27 @@ def search_report(ticker, query):
             found["documents"][0], found["metadatas"][0], found["distances"][0]
         )
     ]
+
+
+def search_words(report, query):
+    """Find the chunks that best match the query's words.
+
+    This is BM25, the classic search formula: a word counts for more if it is rare
+    in the report, and a chunk gains less from every repeat of the same word.
+    """
+    def words(text):
+        return re.findall(r"\w+", text.lower())
+
+    counts = [Counter(words(chunk)) for _, chunk in report]
+    lengths = [sum(c.values()) for c in counts]
+    average = sum(lengths) / len(lengths) or 1
+    scores = [0] * len(report)
+    for word in set(words(query)):
+        containing = sum(word in c for c in counts)
+        rarity = math.log(1 + (len(counts) - containing + 0.5) / (containing + 0.5))
+        for i, c in enumerate(counts):
+            scores[i] += rarity * c[word] * 2.2 / (
+                c[word] + 1.2 * (0.25 + 0.75 * lengths[i] / average))
+
+    best = sorted(range(len(report)), key=lambda i: -scores[i])[:TOP_CHUNKS]
+    return [{"pdf_page": report[i][0], "text": report[i][1]} for i in best if scores[i]]

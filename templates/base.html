@@ -14,7 +14,7 @@
   <header class="top">
     <a class="brand" href="{{ url_for('dashboard') }}">StockBuddy</a>
     <nav aria-label="Pages">
-      {% for name, label in [('dashboard', 'Dashboard'), ('agent_page', 'AI Agent'), ('home', 'Home')] %}
+      {% for name, label in [('dashboard', 'Dashboard'), ('report_page', 'Ask a report'), ('about', 'About us')] %}
       <a href="{{ url_for(name) }}" {% if request.endpoint == name %}aria-current="page"{% endif %}>{{ label }}</a>
       {% endfor %}
     </nav>

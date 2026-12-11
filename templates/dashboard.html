@@ -34,6 +34,7 @@
       </div>
     </div>
     <p class="price"><span id="price"></span> <span id="change" class="change"></span></p>
+    <button id="talk" aria-expanded="false" aria-controls="chatbox">Talk about this stock</button>
     <p class="message" id="message" role="alert" hidden></p>
     <p class="readout" id="readout"></p>
     <div class="chart" id="chart"></div>
@@ -44,8 +45,17 @@
       <div><dt>Average shares traded a day</dt><dd id="volume"></dd></div>
     </dl>
     <p class="fine" id="source"></p>
-    <a class="button" id="ask">Ask the AI about this stock</a>
+  </section>
+
+  <section class="chatbox" id="chatbox" aria-label="Chat">
+    <h2 id="talk-about"></h2>
+    {% include "_team.html" %}
+    {% with starters = ["How has this stock done?", "What does this company do?", "Compare it with TCS.NS"], placeholder = "Ask about this stock" %}
+    {% include "_chat.html" %}
+    {% endwith %}
   </section>
 </div>
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('static', filename='dashboard.js') }}"></script>{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='chat.js') }}"></script>
+<script src="{{ url_for('static', filename='dashboard.js') }}"></script>{% endblock %}

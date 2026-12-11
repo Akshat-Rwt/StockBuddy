@@ -55,7 +55,13 @@ label { font-size: 0.875rem; }
 .grow input { width: 100%; }
 
 /* ---------- Dashboard ---------- */
-.dashboard { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 2rem; }
+.dashboard { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 1.5rem; align-items: start; }
+.dashboard .chatbox { display: none; }
+.dashboard.talking .chatbox { display: flex; }
+.dashboard.talking { grid-template-columns: 230px minmax(0, 1fr) 400px; }
+.talking .spark { display: none; }
+.talking .watchlist button { grid-template-columns: 1fr auto; }
+main:has(.talking) { max-width: 1600px; }
 .search .row { flex-wrap: nowrap; }
 .search input { flex: 1; }
 .watchlist { list-style: none; padding: 0; margin-top: 1rem; }
@@ -90,16 +96,15 @@ svg .up rect { fill: var(--sheet); }
 svg .down rect { fill: currentColor; }
 .figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 1rem; margin-bottom: 1rem; }
 .figures dd { font-size: 1.2rem; font-weight: 600; font-variant-numeric: tabular-nums; }
-#stock .button { margin-top: 1rem; }
+#talk { margin: 0.4rem 0; }
 
-/* ---------- AI Agent ---------- */
-.agent { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 2rem; align-items: start; }
-.agent aside { background: var(--sheet); padding: 1.5rem; position: sticky; top: 1rem; }
-.agent aside h2:not(:first-child) { margin-top: 1.5rem; }
-.chat { display: grid; gap: 1rem; margin: 1rem 0; }
-.chat article { padding: 0.9rem 1.2rem; max-width: 75ch; min-width: 0; overflow-wrap: anywhere; }
-.chat .user { background: var(--ink); color: var(--sheet); justify-self: end; }
-.chat .assistant { background: var(--sheet); width: 100%; }
+/* ---------- Chat ---------- */
+.chatbox { display: flex; flex-direction: column; background: var(--sheet); padding: 1rem;
+           height: max(460px, calc(100vh - 3rem)); position: sticky; top: 1.5rem; }
+.log { flex: 1; min-height: 0; overflow-y: auto; position: relative; display: flex; flex-direction: column; gap: 0.8rem; padding: 0.2rem; }
+.log article { padding: 0.7rem 1rem; max-width: 75ch; overflow-wrap: anywhere; }
+.log .user { background: var(--ink); color: var(--sheet); align-self: end; }
+.log .assistant { background: #fff; align-self: stretch; }
 .answer > * + * { margin-top: 0.7rem; }
 .answer h1, .answer h2, .answer h3 { font-size: 1.15rem; }
 .answer table { border-collapse: collapse; display: block; overflow-x: auto; }
@@ -109,18 +114,31 @@ svg .down rect { fill: currentColor; }
 summary { cursor: pointer; color: var(--soft); }
 pre { white-space: pre-wrap; max-height: 240px; overflow: auto; background: var(--paper); padding: 0.6rem; margin: 0.3rem 0;
       font-size: 0.82rem; }
-.starters { display: flex; flex-wrap: wrap; gap: 0.6rem; margin: 1rem 0; }
-.starters p { width: 100%; }
-.starters button { background: var(--sheet); color: var(--ink); text-align: left; }
+.starters { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.6rem 0; }
+.starters button { background: var(--paper); border-color: var(--paper); color: var(--ink); text-align: left; padding: 0.35rem 0.7rem; }
 .starters button:hover { background: var(--gold); }
-.ask { position: sticky; bottom: 0; background: var(--paper); padding: 0.8rem 0; display: grid; gap: 0.6rem;
-       border-top: 2px solid var(--ink); }
-.ask #ticker { width: 10.5rem; }
-.tools, #memory { list-style: none; padding: 0; font-size: 0.9rem; }
-.tools li { padding: 0.2rem 0.5rem; border-left: 6px solid var(--line); margin-bottom: 0.3rem; transition: 0.4s; }
-.tools .used { background: var(--gold); border-color: var(--ink); }
-#memory .empty { color: var(--soft); }
-#forget { margin-top: 0.6rem; }
+.ask { border-top: 2px solid var(--ink); padding-top: 0.8rem; margin-top: 0.6rem; }
+.ask .row { flex-wrap: nowrap; }
+.chat-more { display: flex; justify-content: space-between; align-items: start; gap: 1rem; margin-top: 0.6rem; font-size: 0.875rem; }
+.link { background: none; border: 0; color: var(--soft); padding: 0; font-weight: 400; text-decoration: underline; }
+.link:hover { background: none; color: var(--ink); }
+.memory { list-style: none; padding: 0; }
+
+/* ---------- Report page ---------- */
+.report { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 1.5rem; align-items: start; }
+.report aside { background: var(--sheet); padding: 1.5rem; position: sticky; top: 1.5rem; }
+.report aside h2:not(:first-child) { margin-top: 2rem; }
+.report h1 { margin-bottom: 1rem; }
+.report .chatbox { position: static; height: max(440px, calc(100vh - 15rem)); margin-top: 1rem; }
+.drop { display: grid; place-content: center; gap: 0.3rem; text-align: center; position: relative; min-height: 300px; padding: 2rem;
+        background: var(--sheet); border: 3px dashed var(--ink); font-size: 1rem; cursor: pointer; }
+.drop b { font-size: 1.6rem; font-stretch: 80%; line-height: 1.1; }
+.drop:hover, .drop.over { background: var(--gold); }
+.drop:focus-within { outline: 3px solid var(--ink); outline-offset: 4px; }
+.drop[aria-disabled=true] { cursor: wait; opacity: 0.6; }
+.drop input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; max-width: none; cursor: inherit; margin: 0; }
+.file { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem 1rem; background: var(--sheet); padding: 0.8rem 1rem; }
+.file p { overflow-wrap: anywhere; }
 
 /* The team: four candlesticks that fill up as each helper finishes */
 .team { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); text-align: center; font-size: 0.82rem; line-height: 1.15; }
@@ -133,7 +151,9 @@ pre { white-space: pre-wrap; max-height: 240px; overflow: auto; background: var(
 .done .candle::after { height: 62%; background: currentColor; }
 .active .candle { color: var(--ink); }
 .active .candle::after { height: 40%; background: var(--gold); }
-#working { font-weight: 600; margin: 0.8rem 0; }
+.working { font-weight: 600; margin: 0.5rem 0; min-height: 1.5em; }
+.dashboard .team .candle { height: 56px; margin-bottom: 0.2rem; }
+.dashboard .team .candle::after { width: 18px; }
 
 /* ---------- Home ---------- */
 .hero { margin-bottom: 4rem; }
@@ -159,11 +179,26 @@ pre { white-space: pre-wrap; max-height: 240px; overflow: auto; background: var(
   main { padding: 1rem; }
   .top { padding: 0.75rem 1rem; }
   .ai-badge { margin-left: 0; }
-  .dashboard, .agent { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+  .report { grid-template-columns: minmax(0, 1fr); }
+  /* Small screens: the stages stay at the top, showing only the ones in use. */
+  .report aside { order: -1; top: 0; z-index: 1; padding: 0.6rem; box-shadow: 0 3px 0 var(--ink); }
+  .report aside .candle { height: 36px; margin-bottom: 0; }
+  .report aside .candle::after { width: 18px; }
+  .report aside h2, .report aside .fine { display: none; }
+  .report:has(#ready[hidden]) :is(#team, #working) { display: none; }
+  .report:has(#ready:not([hidden])) :is(#stages, #stage) { display: none; }
+  .report .working { margin: 0.2rem 0 0; }
   .watchlist { display: flex; overflow-x: auto; }
   .watchlist li { flex: 0 0 255px; }
-  .agent aside { position: static; }
   .chart { height: 260px; }
+}
+
+@media (max-width: 1150px) {
+  .dashboard.talking { grid-template-columns: 230px minmax(0, 1fr); }
+  .dashboard .chatbox { grid-column: 1 / -1; position: static; }
+}
+@media (max-width: 860px) {
+  .dashboard, .dashboard.talking { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
 }
 
 /* ---------- Motion (skipped for people who turn it off) ---------- */

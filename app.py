@@ -7,11 +7,12 @@ import threading
 from collections import Counter
 from datetime import datetime, timezone
 
-from flask import Flask, Response, abort, jsonify, render_template, request
+from flask import Flask, Response, jsonify, render_template, request
 from markdown_it import MarkdownIt
 
+import rag
 import tools
-from agent import MAX_HISTORY, MODEL, TOOL_FUNCTIONS, run_agent
+from agent import MAX_HISTORY, MODEL, run_agent
 
 ONLINE = bool(os.getenv("RENDER"))  # Render, the web host, sets this by itself
 
@@ -33,8 +34,8 @@ TEAM = {
 }
 
 app = Flask(__name__)
-# Only the PDF upload needs to send anything big.
-app.config["MAX_CONTENT_LENGTH"] = (100 if tools.rag else 1) * 1024 * 1024
+# Big enough for the text of a long report.
+app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
 
 # Turns the LLM's Markdown into HTML. html=False and no images, because we should
 # not trust text from an LLM to be safe inside a web page.
@@ -47,9 +48,9 @@ used_lock = threading.Lock()
 @app.context_processor
 def shared_values():
     """Values every page can use."""
-    return {"model": MODEL, "team": TEAM, "tools": list(TOOL_FUNCTIONS),
+    return {"model": MODEL, "team": TEAM,
             "periods": {"1mo": "1M", "3mo": "3M", "6mo": "6M", "1y": "1Y"},
-            "rag": tools.rag is not None, "online": ONLINE,
+            "vectors": rag.chromadb is not None, "online": ONLINE,
             "visitor_limit": VISITOR_LIMIT}
 
 
@@ -60,14 +61,14 @@ def dashboard():
     return render_template("dashboard.html", watchlist=WATCHLIST)
 
 
-@app.get("/agent")
-def agent_page():
-    return render_template("agent.html")
+@app.get("/report")
+def report_page():
+    return render_template("report.html")
 
 
-@app.get("/home")
-def home():
-    return render_template("home.html")
+@app.get("/about")
+def about():
+    return render_template("about.html")
 
 
 # ---------- Data for the dashboard ----------
@@ -100,19 +101,26 @@ def read_question(data):
         question = data["question"].strip()
         history = [{"role": m["role"], "content": m["content"][:4000]}
                    for m in data["history"][-MAX_HISTORY:]]
-        ticker = tools._check_ticker(data["ticker"])
-        period = data["period"]
         memory = [fact.strip()[:200] for fact in data["memory"][-20:]]
+        report_id = data.get("report_id")
+        if report_id:
+            name = data["report_name"].strip()[:100]
+            context = (f"The user uploaded a report called '{name}'. Questions are about "
+                       "it, unless they clearly ask about something else.")
+        else:
+            ticker, period = tools._check_ticker(data["ticker"]), data["period"]
+            context = (f"The user is looking at {ticker} over the period {period}. Use "
+                       "these when the question names no other ticker or period.")
     except (TypeError, KeyError, AttributeError):
         raise ValueError("The question could not be read. Reload the page.")
     if not 1 <= len(question) <= 500:
         raise ValueError("Write a question of up to 500 letters.")
-    if period not in tools.VALID_PERIODS:
+    if not report_id and period not in tools.VALID_PERIODS:
         raise ValueError("Choose a period.")
     # "system" messages are ours alone: a visitor must not be able to add one.
     if any(m["role"] not in ("user", "assistant") for m in history):
         raise ValueError("The earlier chat could not be read. Clear the chat.")
-    return question, history, ticker, period, memory
+    return question, history, context, memory, report_id
 
 
 def take_question(visitor):
@@ -139,6 +147,10 @@ def ask():
     except ValueError as error:
         return jsonify(error=str(error)), 400
 
+    report_id = question[-1]
+    if report_id and not rag.has_report(str(report_id)):
+        return jsonify(error="This report is no longer on the website. Upload it again."), 410
+
     if ONLINE:
         # Render puts the visitor's address first in this header.
         address = request.headers.get("X-Forwarded-For", request.remote_addr)
@@ -161,18 +173,35 @@ def ask():
         steps.put(None)
 
     threading.Thread(target=work, daemon=True).start()
-    lines = (json.dumps(step) + "\n" for step in iter(steps.get, None))
-    return Response(lines, mimetype="application/x-ndjson")
+    return send_lines(iter(steps.get, None))
 
 
 @app.post("/api/report")
-def report():
-    """Add an annual report PDF for RAG (not available online)."""
-    pdf = request.files.get("pdf")
-    if tools.rag is None or pdf is None:
-        abort(404)
-    result = tools.add_annual_report(request.form.get("ticker", ""), pdf.stream)
-    return jsonify(result), 400 if "error" in result else 200
+def add_report():
+    """Store an uploaded report, sending each stage to the browser."""
+    data = request.get_json(silent=True)
+    pages = data.get("pages") if isinstance(data, dict) else None
+    if not isinstance(pages, list) or not all(isinstance(p, str) for p in pages):
+        return jsonify(error="The report could not be read."), 400
+
+    def stages():
+        try:
+            yield from rag.add_report(pages)
+            if isinstance(data.get("old_id"), str):
+                rag.delete_report(data["old_id"])  # A visitor keeps one report
+        except ValueError as error:
+            yield {"type": "error", "text": str(error)}
+        except Exception:
+            app.logger.exception("The report failed")
+            yield {"type": "error", "text": "The report could not be added. Try again."}
+
+    return send_lines(stages())
+
+
+def send_lines(items):
+    """Send each item to the browser as soon as it is ready, as a line of JSON."""
+    return Response((json.dumps(item) + "\n" for item in items),
+                    mimetype="application/x-ndjson")
 
 
 if __name__ == "__main__":

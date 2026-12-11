@@ -1,0 +1,22 @@
+<div class="log" id="log"></div>
+<div class="starters" id="starters">
+  {% for starter in starters %}<button type="button">{{ starter }}</button>{% endfor %}
+</div>
+<form class="ask" id="ask">
+  <div class="row">
+    <label class="grow"><span class="hidden">Your question</span>
+      <input id="question" maxlength="500" required autocomplete="off" placeholder="{{ placeholder }}">
+    </label>
+    <button id="send">Ask</button>
+  </div>
+  {% if online %}<p class="fine">You can ask {{ visitor_limit }} questions a day.</p>{% endif %}
+</form>
+<div class="chat-more">
+  <details>
+    <summary>What the AI remembers</summary>
+    <ul class="memory" id="memory"></ul>
+    <p class="fine">Kept only in this browser.</p>
+    <button type="button" class="link" id="forget">Forget everything</button>
+  </details>
+  <button type="button" class="link" id="clear">Clear chat</button>
+</div>

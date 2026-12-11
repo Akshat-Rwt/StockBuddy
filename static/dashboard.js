@@ -35,7 +35,7 @@ async function load() {
     b.setAttribute("aria-pressed", b.dataset.ticker === ticker));
   document.querySelectorAll("[data-period]").forEach(b =>
     b.setAttribute("aria-pressed", b.dataset.period === period));
-  $("#ask").href = `/agent?ticker=${encodeURIComponent(ticker)}&period=${period}`;
+  $("#talk-about").textContent = "About " + ticker;
   history.replaceState(null, "", "?ticker=" + encodeURIComponent(ticker));
 
   const query = `ticker=${encodeURIComponent(ticker)}`;
@@ -99,6 +99,16 @@ $("#search").onsubmit = event => {
   event.preventDefault();
   ticker = $("#ticker").value.trim().toUpperCase();
   load();
+};
+
+// The chat about this stock opens beside the chart.
+const chat = startChat("stock", () => ({ ticker, period }));
+$("#talk").onclick = () => {
+  const open = $(".dashboard").classList.toggle("talking");
+  $("#talk").textContent = open ? "Close the chat" : "Talk about this stock";
+  $("#talk").setAttribute("aria-expanded", open);
+  if (candles) drawCandles($("#chart"), candles, showCandle); // The chart's width changed
+  if (open) chat.focus();
 };
 
 let resizing;

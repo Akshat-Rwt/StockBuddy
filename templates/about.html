@@ -1,12 +1,12 @@
 {% extends "base.html" %}
-{% block title %}Home{% endblock %}
+{% block title %}About us{% endblock %}
 {% block main %}
 <section class="hero">
   <div class="hero-text">
     <h1>Four AI helpers study a stock while you watch</h1>
-    <p>StockBuddy looks up real prices of Indian companies, works out the numbers in Python, and explains them in plain words.</p>
-    <a class="button" href="{{ url_for('agent_page') }}">Ask the AI team</a>
-    <a class="button plain" href="{{ url_for('dashboard') }}">See the dashboard</a>
+    <p>StockBuddy looks up real prices of Indian companies, works out the numbers in Python, and explains them in plain words. Give it a company's report and it answers from that too.</p>
+    <a class="button" href="{{ url_for('dashboard') }}">See the stocks</a>
+    <a class="button plain" href="{{ url_for('report_page') }}">Ask a report</a>
   </div>
   <div class="hero-chart" id="hero-chart"></div>
   <p class="fine" id="hero-note"></p>
@@ -34,7 +34,7 @@
       <div><dt>Flask</dt><dd>runs this website</dd></div>
       <div><dt>yfinance and Pandas</dt><dd>fetch prices and calculate</dd></div>
       <div><dt>OpenRouter</dt><dd>connects to the AI</dd></div>
-      {% if rag %}<div><dt>ChromaDB</dt><dd>searches annual reports (RAG)</dd></div>{% endif %}
+      <div><dt>RAG</dt><dd>finds the right pages of a report</dd></div>
     </dl>
   </div>
 </section>

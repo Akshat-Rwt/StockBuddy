@@ -1,7 +1,5 @@
 """Quick checks that need no internet or API key. Run with: python test_agent.py"""
 
-from tokenizers import Tokenizer, models, pre_tokenizers
-
 import agent
 import app
 import rag
@@ -9,23 +7,19 @@ import rag
 
 def test_execute_tool():
     # A fake tool, so nothing is downloaded.
-    original = agent.TOOL_FUNCTIONS
-    agent.TOOL_FUNCTIONS = {"fake": lambda ticker: {"ticker": ticker}}
-    try:
-        arguments, result = agent.execute_tool("fake", '{"ticker": "TCS.NS"}')
-        assert arguments == result == {"ticker": "TCS.NS"}
+    fake = {"fake": lambda ticker: {"ticker": ticker}}
+    arguments, result = agent.execute_tool("fake", '{"ticker": "TCS.NS"}', fake)
+    assert arguments == result == {"ticker": "TCS.NS"}
 
-        # Unknown names and bad arguments must be refused, not run.
-        for name, arguments in [
-            ("delete_files", "{}"),
-            ("fake", "{not json"),
-            ("fake", "[1]"),
-            ("fake", "{}"),
-            ("fake", '{"ticker": "TCS.NS", "extra": 1}'),
-        ]:
-            assert "error" in agent.execute_tool(name, arguments)[1], (name, arguments)
-    finally:
-        agent.TOOL_FUNCTIONS = original
+    # Unknown names and bad arguments must be refused, not run.
+    for name, arguments in [
+        ("delete_files", "{}"),
+        ("fake", "{not json"),
+        ("fake", "[1]"),
+        ("fake", "{}"),
+        ("fake", '{"ticker": "TCS.NS", "extra": 1}'),
+    ]:
+        assert "error" in agent.execute_tool(name, arguments, fake)[1], (name, arguments)
 
 
 def test_split_plan():
@@ -37,14 +31,11 @@ def test_split_plan():
 
 
 def test_make_chunks():
-    # A simple tokenizer where one word is one token.
-    tokenizer = Tokenizer(models.WordLevel({"?": 0}, unk_token="?"))
-    tokenizer.pre_tokenizer = pre_tokenizers.Whitespace()
-    assert rag.make_chunks("", tokenizer) == []
+    assert rag.make_chunks("", rag.word_tokens) == []
 
     for length in [1, 200, 201, 360, 361, 1000]:
         words = [f"w{n}" for n in range(length)]
-        chunks = [c.split() for c in rag.make_chunks(" ".join(words), tokenizer)]
+        chunks = [c.split() for c in rag.make_chunks(" ".join(words), rag.word_tokens)]
         assert all(len(c) <= rag.CHUNK_TOKENS for c in chunks), length
         # Removing each overlap must give back every word, once and in order.
         joined = chunks[0] + [w for c in chunks[1:] for w in c[rag.OVERLAP_TOKENS:]]
@@ -70,9 +61,15 @@ def test_read_question():
     good = {"question": " Hi ", "ticker": "tcs.ns", "period": "1mo",
             "history": [{"role": "user", "content": "a", "extra": 1}],
             "memory": ["Likes TCS.NS"]}
-    assert app.read_question(good) == (
-        "Hi", [{"role": "user", "content": "a"}], "TCS.NS", "1mo", ["Likes TCS.NS"]
-    )
+    question, history, context, memory, report_id = app.read_question(good)
+    assert (question, history) == ("Hi", [{"role": "user", "content": "a"}])
+    assert "TCS.NS" in context and memory == ["Likes TCS.NS"] and report_id is None
+    # With a report, no ticker is needed.
+    with_report = {"question": "Hi", "history": [], "memory": [],
+                   "report_id": "abc", "report_name": "{x}.pdf"}
+    context, _, report_id = app.read_question(with_report)[2:]
+    assert "{x}.pdf" in context and report_id == "abc"
+    agent.DATA_PROMPT.format(context=context)
     # Visitors can send anything, so anything odd must be refused.
     for bad in [
         None,
@@ -91,6 +88,33 @@ def test_read_question():
         raise AssertionError(bad)
 
 
+def test_online_report():
+    # Online there is no ChromaDB, and one visitor must not see another's report.
+    original, rag.chromadb = rag.chromadb, None
+    try:
+        *_, mine = rag.add_report(["Growth was strong.", "Crude oil is a risk."])
+        *_, other = rag.add_report(["A secret risk."])
+        found = rag.search_report(mine["report_id"], "what RISK is there?")
+        assert found[0] == {"pdf_page": 2, "text": "Crude oil is a risk."}
+        assert "secret" not in str(found)
+        assert rag.search_report(mine["report_id"], "zebra") == []
+        rag.delete_report(mine["report_id"])
+        assert not rag.has_report(mine["report_id"])
+        assert rag.has_report(other["report_id"])
+        try:
+            list(rag.add_report([" ", ""]))
+            raise AssertionError("an empty report was accepted")
+        except ValueError:
+            pass
+        client = app.app.test_client()
+        body = {"question": "Hi", "history": [], "memory": [], "report_id": "gone",
+                "report_name": "x"}
+        assert client.post("/api/ask", json=body).status_code == 410
+    finally:
+        rag.chromadb = original
+        rag.word_reports.clear()
+
+
 def test_limits():
     app.used.clear()
     allowed = [app.take_question("a") for _ in range(app.VISITOR_LIMIT + 1)]
@@ -102,7 +126,7 @@ def test_limits():
 
 def test_pages():
     client = app.app.test_client()
-    for page in ["/", "/agent", "/home"]:
+    for page in ["/", "/report", "/about"]:
         html = client.get(page).get_data(as_text=True)
         assert agent.MODEL in html, page  # Every page says which AI it uses
     assert "<script>" not in app.markdown.render("<script>alert(1)</script>")
@@ -117,6 +141,7 @@ if __name__ == "__main__":
     test_make_chunks()
     test_review_answer()
     test_read_question()
+    test_online_report()
     test_limits()
     test_pages()
     print("All tests passed.")
